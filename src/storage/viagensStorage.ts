@@ -203,3 +203,12 @@ export function excluirViagem(viagemId: string): Viagem[] {
   localStorage.setItem(STORAGE_ATIVAS, JSON.stringify(restantes));
   return restantes;
 }
+
+export interface AnexoViagem {
+  id: string;
+  nomeOriginal: string;
+  caminhoRelativo: string; // ex.: "comprovantes/viagem-123-17335900.pdf"
+  tipoMime: string;
+  tamanhoBytes: number;
+  adicionadoEm: string;
+}

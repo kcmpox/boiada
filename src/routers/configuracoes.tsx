@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createRoute } from '@tanstack/react-router';
 import {
   Settings,
@@ -6,13 +6,16 @@ import {
   Palette,
   StickyNote,
   ChevronRight,
+  Code2,
 } from 'lucide-react';
 import { rootRoute } from './root';
 import { SecaoControleDados } from '../components/configuracoes/SecaoControleDados';
 import { SecaoAparencia } from '../components/configuracoes/SecaoAparencia';
 import { SecaoAnotacoes } from '../components/configuracoes/SecaoAnotacoes';
+import { SecaoEditorJsonCompleto } from '../components/configuracoes/SecaoEditorJsonCompleto';
+import { useDevMode } from '../context/DevModeContext';
 
-type CategoriaConfigId = 'dados' | 'aparencia' | 'anotacoes';
+type CategoriaConfigId = 'dados' | 'aparencia' | 'anotacoes' | 'editor_json';
 
 interface CategoriaConfig {
   id: CategoriaConfigId;
@@ -20,6 +23,7 @@ interface CategoriaConfig {
   subtitulo: string;
   descricaoArea: string;
   icon: React.ComponentType<{ className?: string }>;
+  somenteDevMode?: boolean;
 }
 
 const CATEGORIAS_CONFIG: CategoriaConfig[] = [
@@ -47,13 +51,37 @@ const CATEGORIAS_CONFIG: CategoriaConfig[] = [
       'Espaço livre para guardar lembretes, observações de rotas, contatos ou regras gerais da empresa.',
     icon: StickyNote,
   },
+  {
+    id: 'editor_json',
+    titulo: 'Editor JSON Completo',
+    subtitulo: 'Edição direta do localStorage',
+    descricaoArea:
+      'Visualize, filtre e edite diretamente o JSON bruto de todos os dados armazenados na aplicação.',
+    icon: Code2,
+    somenteDevMode: true,
+  },
 ];
 
 function ConfiguracoesPage() {
-  const [categoriaAtiva, setCategoriaAtiva] = useState<CategoriaConfigId>('dados');
+  const { devMode } = useDevMode();
+  const [categoriaAtiva, setCategoriaAtiva] =
+    useState<CategoriaConfigId>('dados');
+
+  const categoriasVisiveis = useMemo(
+    () =>
+      CATEGORIAS_CONFIG.filter((cat) => !cat.somenteDevMode || devMode),
+    [devMode]
+  );
+
+  useEffect(() => {
+    if (!devMode && categoriaAtiva === 'editor_json') {
+      setCategoriaAtiva('dados');
+    }
+  }, [devMode, categoriaAtiva]);
 
   const itemAtual =
-    CATEGORIAS_CONFIG.find((cat) => cat.id === categoriaAtiva) || CATEGORIAS_CONFIG[0];
+    categoriasVisiveis.find((cat) => cat.id === categoriaAtiva) ||
+    categoriasVisiveis[0];
   const IconeAtual = itemAtual.icon;
 
   return (
@@ -74,7 +102,7 @@ function ConfiguracoesPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <aside className="lg:col-span-4 xl:col-span-3 space-y-2">
-          {CATEGORIAS_CONFIG.map((cat) => {
+          {categoriasVisiveis.map((cat) => {
             const Icon = cat.icon;
             const ativa = categoriaAtiva === cat.id;
 
@@ -94,7 +122,9 @@ function ConfiguracoesPage() {
                     className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                       ativa
                         ? 'bg-brand-500 text-brand-contrast shadow-xs'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                        : cat.somenteDevMode
+                          ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
                     }`}
                   >
                     <Icon className="w-5 h-5" />
@@ -145,6 +175,9 @@ function ConfiguracoesPage() {
           {categoriaAtiva === 'dados' && <SecaoControleDados />}
           {categoriaAtiva === 'aparencia' && <SecaoAparencia />}
           {categoriaAtiva === 'anotacoes' && <SecaoAnotacoes />}
+          {categoriaAtiva === 'editor_json' && devMode && (
+            <SecaoEditorJsonCompleto />
+          )}
         </section>
       </div>
     </div>

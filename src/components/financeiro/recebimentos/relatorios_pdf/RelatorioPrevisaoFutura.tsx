@@ -25,6 +25,14 @@ interface RelatorioPrevisaoFuturaProps extends PropsPainelRelatorio {
   mapaPagadores: Map<string, string>;
 }
 
+function obterHojeLocalIso(): string {
+  const agora = new Date();
+  const ano = agora.getFullYear();
+  const mes = String(agora.getMonth() + 1).padStart(2, '0');
+  const dia = String(agora.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
 export function RelatorioPrevisaoFutura({
   opcoesPrevisao,
   pagadores,
@@ -36,6 +44,8 @@ export function RelatorioPrevisaoFutura({
 }: RelatorioPrevisaoFuturaProps) {
   const [opcaoChave, setOpcaoChave] = useState(opcoesPrevisao[0]?.chave || '');
   const [pagadorChave, setPagadorChave] = useState('');
+  const [incluirAtrasados, setIncluirAtrasados] = useState(true);
+  const [qtdAtrasadasIncluidas, setQtdAtrasadasIncluidas] = useState(0);
 
   useEffect(() => {
     setOpcaoChave(opcoesPrevisao[0]?.chave || '');
@@ -44,11 +54,12 @@ export function RelatorioPrevisaoFutura({
   useEffect(() => {
     if (sinalLimpar === 0) return;
     setPagadorChave('');
+    setIncluirAtrasados(true);
   }, [sinalLimpar]);
 
   useEffect(() => {
-    onFiltrosAtivosChange(Boolean(pagadorChave));
-  }, [pagadorChave, onFiltrosAtivosChange]);
+    onFiltrosAtivosChange(Boolean(pagadorChave || !incluirAtrasados));
+  }, [pagadorChave, incluirAtrasados, onFiltrosAtivosChange]);
 
   const opcaoSelecionada =
     opcoesPrevisao.find((o) => o.chave === opcaoChave) || opcoesPrevisao[0];
@@ -59,39 +70,70 @@ export function RelatorioPrevisaoFutura({
       return;
     }
 
+    const hojeIso = obterHojeLocalIso();
     const idsJaPagas = listarIdsViagensJaRecebidas();
+    let contadorAtrasadas = 0;
+
     const viagensPrevistas: ItemPrevisaoViagem[] = listarViagens()
       .filter((v) => !v.arquivada && !idsJaPagas.has(String(v.id)))
       .filter((v) => {
         const chavePag = `${v.pagadorTipo}:${v.pagadorId}`;
         if (pagadorChave && chavePag !== pagadorChave) return false;
+
         const bateDataPrevista =
           v.dataPrevistaRecebimento === opcaoSelecionada.dataAlvoIso;
         const bateJanelaOrigem =
           Boolean(v.data) &&
           v.data >= opcaoSelecionada.periodoInicioIso &&
           v.data <= opcaoSelecionada.periodoFimIso;
-        return bateDataPrevista || bateJanelaOrigem;
+        const estaAtrasada =
+          Boolean(v.dataPrevistaRecebimento) &&
+          v.dataPrevistaRecebimento! < hojeIso;
+
+        return (
+          bateDataPrevista ||
+          bateJanelaOrigem ||
+          (incluirAtrasados && estaAtrasada)
+        );
       })
       .sort((a, b) => a.data.localeCompare(b.data))
-      .map((v) => ({
-        id: v.id,
-        data: v.data,
-        rota: v.localDesembarque
+      .map((v) => {
+        const estaAtrasada =
+          Boolean(v.dataPrevistaRecebimento) &&
+          v.dataPrevistaRecebimento! < hojeIso;
+
+        if (estaAtrasada) {
+          contadorAtrasadas += 1;
+        }
+
+        const rotaBase = v.localDesembarque
           ? `${v.localEmbarque} → ${v.localDesembarque}`
-          : v.localEmbarque,
-        caminhao:
-          mapaCaminhoes.get(String(v.caminhaoId)) || `Caminhão #${v.caminhaoId}`,
-        pagador:
-          mapaPagadores.get(`${v.pagadorTipo}:${v.pagadorId}`) || 'Pagador',
-        tipoGado: v.tipoGado === 'boi_gordo' ? 'Boi Gordo' : 'Boi Magro',
-        valorBruto: v.valorViagem,
-        valorAluguel: v.valorAluguelCarreta,
-        valorLiquido:
-          v.valorLiquidoViagem !== undefined
-            ? v.valorLiquidoViagem
-            : v.valorViagem - v.valorAluguelCarreta,
-      }));
+          : v.localEmbarque;
+
+        const rotaFinal = estaAtrasada
+          ? `${rotaBase} [ATRASADA — Prev. ${formatarDataBrPdf(v.dataPrevistaRecebimento!)}]`
+          : rotaBase;
+
+        return {
+          id: v.id,
+          data: v.data,
+          rota: rotaFinal,
+          caminhao:
+            mapaCaminhoes.get(String(v.caminhaoId)) ||
+            `Caminhão #${v.caminhaoId}`,
+          pagador:
+            mapaPagadores.get(`${v.pagadorTipo}:${v.pagadorId}`) || 'Pagador',
+          tipoGado: v.tipoGado === 'boi_gordo' ? 'Boi Gordo' : 'Boi Magro',
+          valorBruto: v.valorViagem,
+          valorAluguel: v.valorAluguelCarreta,
+          valorLiquido:
+            v.valorLiquidoViagem !== undefined
+              ? v.valorLiquidoViagem
+              : v.valorViagem - v.valorAluguelCarreta,
+        };
+      });
+
+    setQtdAtrasadasIncluidas(contadorAtrasadas);
 
     const dentroDoPeriodo = (dataHora: string) => {
       const dt = (dataHora || '').slice(0, 10);
@@ -110,7 +152,8 @@ export function RelatorioPrevisaoFutura({
         categoria: 'Abastecimento',
         descricao: a.posto || 'Abastecimento',
         caminhao:
-          mapaCaminhoes.get(String(a.caminhaoId)) || `Caminhão #${a.caminhaoId}`,
+          mapaCaminhoes.get(String(a.caminhaoId)) ||
+          `Caminhão #${a.caminhaoId}`,
         responsavel: traduzirResponsavelDespesa(a.responsavelPagamento),
         valor: a.valorTotal,
       }));
@@ -123,7 +166,8 @@ export function RelatorioPrevisaoFutura({
         categoria: m.categoria,
         descricao: m.descricao,
         caminhao:
-          mapaCaminhoes.get(String(m.caminhaoId)) || `Caminhão #${m.caminhaoId}`,
+          mapaCaminhoes.get(String(m.caminhaoId)) ||
+          `Caminhão #${m.caminhaoId}`,
         responsavel: traduzirResponsavelDespesa(m.responsavelPagamento),
         valor: m.valor,
       }));
@@ -136,7 +180,8 @@ export function RelatorioPrevisaoFutura({
         categoria: 'Pedágio',
         descricao: p.rodovia ? `${p.praca} (${p.rodovia})` : p.praca,
         caminhao:
-          mapaCaminhoes.get(String(p.caminhaoId)) || `Caminhão #${p.caminhaoId}`,
+          mapaCaminhoes.get(String(p.caminhaoId)) ||
+          `Caminhão #${p.caminhaoId}`,
         responsavel: traduzirResponsavelDespesa(p.responsavelPagamento),
         valor: p.valor,
       }));
@@ -150,12 +195,17 @@ export function RelatorioPrevisaoFutura({
       .sort((a, b) => a.data.localeCompare(b.data))
       .map(({ pagadorChave: _p, caminhaoId: _c, ...rest }) => rest);
 
+    const descricaoComAtrasadas =
+      incluirAtrasados && contadorAtrasadas > 0
+        ? `${opcaoSelecionada.descricaoRegra} (+ ${contadorAtrasadas} atrasado(s))`
+        : opcaoSelecionada.descricaoRegra;
+
     onPayloadChange({
       tipo: 'previsao_futura',
       dataRecebimentoAlvo: opcaoSelecionada.dataAlvoIso,
       periodoOrigemInicio: opcaoSelecionada.periodoInicioIso,
       periodoOrigemFim: opcaoSelecionada.periodoFimIso,
-      regraDescricao: opcaoSelecionada.descricaoRegra,
+      regraDescricao: descricaoComAtrasadas,
       pagadorFiltroLabel: pagadorChave
         ? `Pagador: ${mapaPagadores.get(pagadorChave) || pagadorChave}`
         : 'Todos os pagadores',
@@ -168,6 +218,7 @@ export function RelatorioPrevisaoFutura({
   }, [
     opcaoSelecionada,
     pagadorChave,
+    incluirAtrasados,
     mapaCaminhoes,
     mapaPagadores,
     onPayloadChange,
@@ -204,6 +255,11 @@ export function RelatorioPrevisaoFutura({
           <div className="text-[11px] text-slate-600 dark:text-slate-400">
             {opcaoSelecionada.descricaoRegra}
           </div>
+          {incluirAtrasados && qtdAtrasadasIncluidas > 0 && (
+            <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 pt-1">
+              + {qtdAtrasadasIncluidas} pagamento(s) atrasado(s) somado(s) à previsão
+            </div>
+          )}
         </div>
       )}
 
@@ -224,6 +280,16 @@ export function RelatorioPrevisaoFutura({
           ))}
         </select>
       </div>
+
+      <label className="flex items-start gap-2 pt-1 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={incluirAtrasados}
+          onChange={(e) => setIncluirAtrasados(e.target.checked)}
+          className="rounded border-slate-300 text-brand-500 mt-0.5"
+        />
+        <span>Incluir pagamentos atrasados em aberto</span>
+      </label>
     </div>
   );
 }

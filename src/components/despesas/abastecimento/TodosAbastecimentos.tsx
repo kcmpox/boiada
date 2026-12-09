@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Plus, Fuel, Filter, RotateCcw } from 'lucide-react';
+import { Plus, Fuel, Filter, RotateCcw, FileDown } from 'lucide-react';
 import {
   type Abastecimento,
   type ResponsavelPagamentoAbastecimento,
@@ -13,6 +13,10 @@ import { despesaJaFoiPaga } from '../../../storage/recebimentosStorage';
 import { Paginacao } from '../../Paginacao';
 import { ModalNovoAbastecimento } from './ModalNovoAbastecimento';
 import { ModalEditarJsonAbastecimento } from '../../json_editor/ModalEditarJsonAbastecimento';
+import {
+  ModalAbastecimentosPDF,
+  type FiltroInicialAbastecimentosPDF,
+} from './ModalAbastecimentosPDF';
 import {
   CardAbastecimento,
   agruparAbastecimentosPorResponsavel,
@@ -85,6 +89,9 @@ function abastecimentoEstaPago(ab: Abastecimento): boolean {
 
 export function TodosAbastecimentos() {
   const [modalAberto, setModalAberto] = useState(false);
+  const [modalPdfAberto, setModalPdfAberto] = useState(false);
+  const [filtroParaPdf, setFiltroParaPdf] =
+    useState<FiltroInicialAbastecimentosPDF | null>(null);
   const [abastecimentoEmEdicao, setAbastecimentoEmEdicao] =
     useState<Abastecimento | null>(null);
   const [abastecimentoJsonEmEdicao, setAbastecimentoJsonEmEdicao] =
@@ -284,6 +291,17 @@ export function TodosAbastecimentos() {
     return gruposCards.slice(inicio, inicio + ITENS_POR_PAGINA);
   }, [gruposCards, paginaSegura]);
 
+  const abrirModalPDF = () => {
+    setFiltroParaPdf({
+      dataInicio: filtroDataInicio,
+      dataFim: filtroDataFim,
+      motoristaId: filtroMotoristaId,
+      responsavel: filtroResponsavel,
+      status: filtroStatus,
+    });
+    setModalPdfAberto(true);
+  };
+
   const abrirNovo = () => {
     setAbastecimentoEmEdicao(null);
     setModalAberto(true);
@@ -319,14 +337,26 @@ export function TodosAbastecimentos() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={abrirNovo}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-slate-950 text-sm font-semibold shadow-xs transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Novo Abastecimento
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={abrirModalPDF}
+            title="Relatórios e Impressões PDF"
+            aria-label="Relatórios e Impressões PDF"
+            className="h-10 w-10 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center shadow-xs transition-colors cursor-pointer"
+          >
+            <FileDown className="w-4 h-4 text-brand-500" />
+          </button>
+
+          <button
+            type="button"
+            onClick={abrirNovo}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-slate-950 text-sm font-semibold shadow-xs transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Novo Abastecimento
+          </button>
+        </div>
       </div>
 
       {/* Barra de Filtros */}
@@ -536,6 +566,15 @@ export function TodosAbastecimentos() {
         abastecimento={abastecimentoJsonEmEdicao}
         onFechar={() => setAbastecimentoJsonEmEdicao(null)}
         onSalvo={carregar}
+      />
+
+      <ModalAbastecimentosPDF
+        aberto={modalPdfAberto}
+        filtroInicial={filtroParaPdf}
+        mapaCaminhoes={mapaCaminhoes}
+        mapaMotoristas={mapaMotoristas}
+        mapaViagens={mapaViagens}
+        onFechar={() => setModalPdfAberto(false)}
       />
     </div>
   );

@@ -18,6 +18,8 @@ import {
   Lock,
   Filter,
   RotateCcw,
+  FileDown,
+  Paperclip,
 } from 'lucide-react';
 import {
   listarViagens,
@@ -36,6 +38,14 @@ import { Paginacao } from '../Paginacao';
 import { ModalNovaViagem } from './ModalNovaViagem';
 import { ModalEditarValorBrutoViagem } from './ModalEditarValorBrutoViagem';
 import { ModalEditarJsonViagem } from '../json_editor/ModalEditarJsonViagem';
+import {
+  ModalViagensPDF,
+  type FiltroInicialViagensPDF,
+} from './ModalViagensPDF';
+import {
+  ModalAnexosViagem,
+  type AnexoViagem,
+} from './ModalAnexosViagem';
 import { useDevMode } from '../../context/DevModeContext';
 
 const ITENS_POR_PAGINA = 10;
@@ -71,12 +81,16 @@ export function SecaoViagensAtivas() {
   );
   const [paginaAtual, setPaginaAtual] = useState(1);
   const [modalNovaAberta, setModalNovaAberta] = useState(false);
+  const [modalPdfAberto, setModalPdfAberto] = useState(false);
+  const [filtroParaPdf, setFiltroParaPdf] =
+    useState<FiltroInicialViagensPDF | null>(null);
   const [viagemEmEdicao, setViagemEmEdicao] = useState<Viagem | null>(null);
   const [viagemValorBrutoEmEdicao, setViagemValorBrutoEmEdicao] =
     useState<Viagem | null>(null);
   const [viagemJsonEmEdicao, setViagemJsonEmEdicao] = useState<Viagem | null>(
     null
   );
+  const [viagemAnexosId, setViagemAnexosId] = useState<string | null>(null);
 
   // Estados dos filtros (período de datas: de / até)
   const [filtroDataInicio, setFiltroDataInicio] = useState<string>('');
@@ -216,6 +230,11 @@ export function SecaoViagensAtivas() {
     return viagensFiltradas.slice(inicio, inicio + ITENS_POR_PAGINA);
   }, [viagensFiltradas, paginaSegura]);
 
+  const viagemAnexosSelecionada = useMemo(
+    () => viagens.find((v) => v.id === viagemAnexosId) || null,
+    [viagens, viagemAnexosId]
+  );
+
   const handleAdicionarViagem = (nova: Viagem) => {
     const atualizada = ordenarViagensMaisRecentes([nova, ...viagens]);
     setViagens(atualizada);
@@ -242,6 +261,19 @@ export function SecaoViagensAtivas() {
     setViagemJsonEmEdicao(null);
   };
 
+  const handleSalvarAnexosViagem = (
+    viagemId: string,
+    anexosAtualizados: AnexoViagem[]
+  ) => {
+    const atualizada = ordenarViagensMaisRecentes(
+      viagens.map((v) =>
+        v.id === viagemId ? { ...v, anexos: anexosAtualizados } : v
+      )
+    );
+    setViagens(atualizada);
+    salvarViagens(atualizada);
+  };
+
   const handleArquivar = (id: string) => {
     if (viagemJaFoiPaga(id)) return;
     const restantes = ordenarViagensMaisRecentes(arquivarViagem(id));
@@ -255,6 +287,19 @@ export function SecaoViagensAtivas() {
     );
     setViagens(atualizada);
     salvarViagens(atualizada);
+  };
+
+  const abrirModalPDF = () => {
+    setFiltroParaPdf({
+      dataInicio: filtroDataInicio,
+      dataFim: filtroDataFim,
+      caminhaoId: filtroCaminhaoId,
+      motoristaId: filtroMotoristaId,
+      pagadorChave: filtroPagadorChave,
+      frigorificoId: filtroFrigorificoId,
+      status: filtroStatus,
+    });
+    setModalPdfAberto(true);
   };
 
   const obterCaminhao = (id: string) =>
@@ -281,7 +326,7 @@ export function SecaoViagensAtivas() {
 
   return (
     <div className="space-y-5">
-      {/* Barra Superior com Botão Nova Viagem */}
+      {/* Barra Superior com Botões de Relatório PDF e Nova Viagem */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3 shadow-xs">
         <div className="text-xs text-slate-500 dark:text-slate-400">
           {viagens.length === 0
@@ -299,14 +344,26 @@ export function SecaoViagensAtivas() {
                 }`}
         </div>
 
-        <button
-          type="button"
-          onClick={() => setModalNovaAberta(true)}
-          className="h-9 px-4 rounded-lg text-xs font-semibold bg-brand-500 hover:bg-brand-600 text-brand-contrast shadow-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          Nova Viagem
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={abrirModalPDF}
+            title="Relatórios e Impressões PDF"
+            aria-label="Relatórios e Impressões PDF"
+            className="h-9 w-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center shadow-xs transition-colors cursor-pointer"
+          >
+            <FileDown className="w-4 h-4 text-brand-500" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setModalNovaAberta(true)}
+            className="h-9 px-4 rounded-lg text-xs font-semibold bg-brand-500 hover:bg-brand-600 text-brand-contrast shadow-xs inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            Nova Viagem
+          </button>
+        </div>
       </div>
 
       {/* Barra de Filtros */}
@@ -508,6 +565,7 @@ export function SecaoViagensAtivas() {
               const caminhao = obterCaminhao(v.caminhaoId);
               const frigResponsavel = obterNomeFrigorifico(v.frigorificoId);
               const bloqueadoPorPagamento = viagemJaFoiPaga(v.id);
+              const qtdAnexos = ((v as any).anexos || []).length;
               const liquido =
                 v.valorLiquidoViagem !== undefined
                   ? v.valorLiquidoViagem
@@ -578,60 +636,77 @@ export function SecaoViagensAtivas() {
                     </div>
 
                     {/* Botões de Ação */}
-                    {!bloqueadoPorPagamento && (
-                      <div className="flex items-center gap-1 ml-auto">
-                        {v.tipoGado === 'boi_magro' && (
+                    <div className="flex items-center gap-1 ml-auto">
+                      <button
+                        type="button"
+                        onClick={() => setViagemAnexosId(v.id)}
+                        title="Anexos e comprovantes da viagem"
+                        aria-label="Anexos da viagem"
+                        className={`px-2.5 py-1.5 rounded-lg inline-flex items-center gap-1 text-xs font-semibold transition-colors cursor-pointer ${
+                          qtdAnexos > 0
+                            ? 'bg-brand-50 dark:bg-brand-500/15 text-brand-600 dark:text-brand-400'
+                            : 'text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Paperclip className="w-3.5 h-3.5" />
+                        {qtdAnexos > 0 && <span>{qtdAnexos}</span>}
+                      </button>
+
+                      {!bloqueadoPorPagamento && (
+                        <>
+                          {v.tipoGado === 'boi_magro' && (
+                            <button
+                              type="button"
+                              onClick={() => setViagemValorBrutoEmEdicao(v)}
+                              title="Editar valor bruto (Boi Magro)"
+                              aria-label="Editar valor bruto"
+                              className="p-2 rounded-lg text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-500/10 transition-colors cursor-pointer"
+                            >
+                              <DollarSign className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          {devMode && (
+                            <button
+                              type="button"
+                              onClick={() => setViagemJsonEmEdicao(v)}
+                              title="Editar JSON (DevMode)"
+                              className="p-2 rounded-lg text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-500/10 transition-colors cursor-pointer"
+                            >
+                              <Code2 className="w-4 h-4" />
+                            </button>
+                          )}
+
                           <button
                             type="button"
-                            onClick={() => setViagemValorBrutoEmEdicao(v)}
-                            title="Editar valor bruto (Boi Magro)"
-                            aria-label="Editar valor bruto"
-                            className="p-2 rounded-lg text-sky-600 dark:text-sky-400 hover:bg-sky-50 dark:hover:bg-sky-500/10 transition-colors cursor-pointer"
+                            onClick={() => setViagemEmEdicao(v)}
+                            title="Editar viagem"
+                            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                           >
-                            <DollarSign className="w-4 h-4" />
+                            <Pencil className="w-4 h-4" />
                           </button>
-                        )}
 
-                        {devMode && (
                           <button
                             type="button"
-                            onClick={() => setViagemJsonEmEdicao(v)}
-                            title="Editar JSON (DevMode)"
-                            className="p-2 rounded-lg text-purple-600 dark:text-purple-400 hover:bg-purple-50 dark:hover:bg-purple-500/10 transition-colors cursor-pointer"
+                            onClick={() => handleArquivar(v.id)}
+                            title="Arquivar viagem"
+                            aria-label="Arquivar viagem"
+                            className="p-2 rounded-lg text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors cursor-pointer"
                           >
-                            <Code2 className="w-4 h-4" />
+                            <Archive className="w-4 h-4" />
                           </button>
-                        )}
 
-                        <button
-                          type="button"
-                          onClick={() => setViagemEmEdicao(v)}
-                          title="Editar viagem"
-                          className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-4 h-4" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => handleArquivar(v.id)}
-                          title="Arquivar viagem"
-                          aria-label="Arquivar viagem"
-                          className="p-2 rounded-lg text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-500/10 transition-colors cursor-pointer"
-                        >
-                          <Archive className="w-4 h-4" />
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => excluirViagem(v.id)}
-                          title="Excluir viagem"
-                          className="p-2 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    )}
+                          <button
+                            type="button"
+                            onClick={() => excluirViagem(v.id)}
+                            title="Excluir viagem"
+                            className="p-2 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-500/10 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   {/* Bloco Financeiro do Card */}
@@ -765,6 +840,20 @@ export function SecaoViagensAtivas() {
         viagem={viagemJsonEmEdicao}
         onSalvar={handleSalvarEdicaoViagem}
         onFechar={() => setViagemJsonEmEdicao(null)}
+      />
+
+      {/* Popup Central de Relatórios e Impressões PDF */}
+      <ModalViagensPDF
+        aberto={modalPdfAberto}
+        filtroInicial={filtroParaPdf}
+        onFechar={() => setModalPdfAberto(false)}
+      />
+
+      {/* Popup de Anexos da Viagem */}
+      <ModalAnexosViagem
+        viagem={viagemAnexosSelecionada}
+        onSalvarAnexos={handleSalvarAnexosViagem}
+        onFechar={() => setViagemAnexosId(null)}
       />
     </div>
   );

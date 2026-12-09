@@ -8,6 +8,7 @@ import {
   renderizarTabelaPadrao,
 } from './pdfLayout';
 import {
+  COR_BORDA,
   COR_FUNDO_SUAVE,
   COR_PRIMARIA,
   COR_TEXTO_SUAVE,
@@ -41,6 +42,14 @@ function somarDespesasPorResponsavel(itens: ItemPrevisaoDespesa[]): {
   };
 }
 
+function normalizarTextoRegra(texto: string): string {
+  return (texto || '')
+    .replace(/\r?\n+/g, ' | ')
+    .replace(/\s*•\s*/g, ' | ')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function gerarPdfPrevisaoFutura(
   payload: DadosPdfPrevisaoFutura,
   corDestaque: CorRgb
@@ -50,7 +59,6 @@ export function gerarPdfPrevisaoFutura(
   const subtitulo = [
     `Pagamento previsto: ${formatarDataBrPdf(payload.dataRecebimentoAlvo)}`,
     `Janela de origem: ${formatarDataBrPdf(payload.periodoOrigemInicio)} até ${formatarDataBrPdf(payload.periodoOrigemFim)}`,
-    `Regra: ${payload.regraDescricao}`,
     payload.pagadorFiltroLabel,
   ].join('\n');
 
@@ -60,6 +68,36 @@ export function gerarPdfPrevisaoFutura(
     subtitulo,
     corDestaque
   );
+
+  // Faixa dedicada para a Regra com quebra de linha automática
+  const regraLimpa = normalizarTextoRegra(payload.regraDescricao);
+  if (regraLimpa) {
+    const larguraUtil =
+      doc.internal.pageSize.getWidth() - MARGEM_PAGINA_PDF * 2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.6);
+    const linhasRegra = doc.splitTextToSize(
+      `Regra: ${regraLimpa}`,
+      larguraUtil - 6
+    );
+    const alturaBox = linhasRegra.length * 3.8 + 4.5;
+
+    doc.setFillColor(...COR_FUNDO_SUAVE);
+    doc.setDrawColor(...COR_BORDA);
+    doc.roundedRect(
+      MARGEM_PAGINA_PDF,
+      y,
+      larguraUtil,
+      alturaBox,
+      1.5,
+      1.5,
+      'FD'
+    );
+
+    doc.setTextColor(...COR_TEXTO_SUAVE);
+    doc.text(linhasRegra, MARGEM_PAGINA_PDF + 3, y + 4.5);
+    y += alturaBox + 4;
+  }
 
   const totalViagens = payload.viagens.reduce(
     (acc, v) => acc + v.valorLiquido,
