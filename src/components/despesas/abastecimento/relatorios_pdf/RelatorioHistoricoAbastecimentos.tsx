@@ -77,30 +77,32 @@ export function RelatorioHistoricoAbastecimentos({
   }, [haFiltros, onFiltrosAtivosChange]);
 
   const filtrados = useMemo(() => {
-    return abastecimentos.filter((ab) => {
-      const dataIso = extrairDataIsoAbastecimento(ab.dataHora);
-      if (dataInicio && (!dataIso || dataIso < dataInicio)) return false;
-      if (dataFim && (!dataIso || dataIso > dataFim)) return false;
-      if (caminhaoId && String(ab.caminhaoId) !== caminhaoId) return false;
-      if (motoristaId) {
-        if (motoristaId === 'sem_motorista' && ab.motoristaId) return false;
-        if (
-          motoristaId !== 'sem_motorista' &&
-          String(ab.motoristaId || '') !== motoristaId
-        )
-          return false;
-      }
-      if (responsavel !== 'todos') {
-        const resumo = resumirItensAbastecimento(ab);
-        if (!resumo.responsaveis.includes(responsavel)) return false;
-      }
-      if (status !== 'todos') {
-        const pago = abastecimentoEstaPagoPdf(ab);
-        if (status === 'pago' && !pago) return false;
-        if (status === 'pendente' && pago) return false;
-      }
-      return true;
-    });
+    return abastecimentos
+      .filter((ab) => {
+        const dataIso = extrairDataIsoAbastecimento(ab.dataHora);
+        if (dataInicio && (!dataIso || dataIso < dataInicio)) return false;
+        if (dataFim && (!dataIso || dataIso > dataFim)) return false;
+        if (caminhaoId && String(ab.caminhaoId) !== caminhaoId) return false;
+        if (motoristaId) {
+          if (motoristaId === 'sem_motorista' && ab.motoristaId) return false;
+          if (
+            motoristaId !== 'sem_motorista' &&
+            String(ab.motoristaId || '') !== motoristaId
+          )
+            return false;
+        }
+        if (responsavel !== 'todos') {
+          const resumo = resumirItensAbastecimento(ab);
+          if (!resumo.responsaveis.includes(responsavel)) return false;
+        }
+        if (status !== 'todos') {
+          const pago = abastecimentoEstaPagoPdf(ab);
+          if (status === 'pago' && !pago) return false;
+          if (status === 'pendente' && pago) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => (a.dataHora || '').localeCompare(b.dataHora || ''));
   }, [
     abastecimentos,
     dataInicio,

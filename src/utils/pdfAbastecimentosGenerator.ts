@@ -77,8 +77,11 @@ export function gerarDocumentoPdfAbastecimentos(
     doc.setTextColor(71, 85, 105);
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
+    const filtrosFormatados = payload.filtrosResumo
+      .join(' | ')
+      .replace(/\s*•\s*/g, ' | ');
     const linhasFiltro = doc.splitTextToSize(
-      `Filtros: ${payload.filtrosResumo.join('  •  ')}`,
+      `Filtros: ${filtrosFormatados}`,
       pageWidth - marginX * 2
     );
     doc.text(linhasFiltro, marginX, cursorY);
@@ -124,8 +127,11 @@ export function gerarDocumentoPdfAbastecimentos(
       theme: 'grid',
       styles: {
         font: 'helvetica',
-        fontSize: 7.2,
-        cellPadding: 1.8,
+        fontSize: 7,
+        cellPadding: 1.6,
+        halign: 'left',
+        valign: 'middle',
+        overflow: 'linebreak',
         textColor: [30, 41, 59],
         lineColor: [203, 213, 225],
         lineWidth: 0.1,
@@ -134,11 +140,13 @@ export function gerarDocumentoPdfAbastecimentos(
         fillColor: [30, 41, 59],
         textColor: [255, 255, 255],
         fontStyle: 'bold',
+        halign: 'left',
       },
       footStyles: {
         fillColor: [241, 245, 249],
         textColor: [15, 23, 42],
         fontStyle: 'bold',
+        halign: 'left',
       },
       alternateRowStyles: {
         fillColor: [248, 250, 252],

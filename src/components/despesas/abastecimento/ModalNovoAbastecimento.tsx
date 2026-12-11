@@ -19,6 +19,7 @@ import {
   type ResponsavelPagamentoAbastecimento,
   type ResponsavelPagamentoItem,
   type ItemAbastecimento,
+  lerAbastecimentos,
   obterUltimoHodometroCaminhao,
   obterViagensJaVinculadas,
   salvarAbastecimento,
@@ -140,6 +141,11 @@ function dataHoraAtualLocal(): string {
   const offset = agora.getTimezoneOffset();
   const local = new Date(agora.getTime() - offset * 60_000);
   return local.toISOString().slice(0, 16);
+}
+
+function normalizarDataHoraComparacao(valor: string): string {
+  const limpo = (valor || '').trim().replace(' ', 'T');
+  return limpo.length === 10 ? `${limpo}T23:59` : limpo.slice(0, 16);
 }
 
 function formatarRotuloViagem(v: ViagemOption): string {
@@ -335,13 +341,37 @@ export function ModalNovoAbastecimento({
     );
   }, [aberto, caminhaoId, abastecimentoEdicao?.id]);
 
-  const ultimoHodometro = useMemo(
-    () =>
-      caminhaoId
-        ? obterUltimoHodometroCaminhao(caminhaoId, abastecimentoEdicao?.id)
-        : 0,
-    [caminhaoId, abastecimentoEdicao?.id]
-  );
+  // Busca o hodômetro do abastecimento imediatamente anterior à dataHora selecionada
+  const ultimoHodometro = useMemo(() => {
+    if (!caminhaoId) return 0;
+
+    const dataRef = normalizarDataHoraComparacao(dataHora);
+    const registrosCaminhao = lerAbastecimentos()
+      .filter(
+        (ab) =>
+          !ab.arquivado &&
+          String(ab.caminhaoId) === String(caminhaoId) &&
+          ab.id !== abastecimentoEdicao?.id &&
+          Number(ab.hodometro) > 0
+      )
+      .sort((a, b) =>
+        normalizarDataHoraComparacao(b.dataHora).localeCompare(
+          normalizarDataHoraComparacao(a.dataHora)
+        )
+      );
+
+    if (dataRef) {
+      const anteriorNaData = registrosCaminhao.find(
+        (ab) => normalizarDataHoraComparacao(ab.dataHora) <= dataRef
+      );
+      if (anteriorNaData) {
+        return Number(anteriorNaData.hodometro);
+      }
+      return 0;
+    }
+
+    return obterUltimoHodometroCaminhao(caminhaoId, abastecimentoEdicao?.id);
+  }, [aberto, caminhaoId, dataHora, abastecimentoEdicao?.id]);
 
   const handleSelecionarCaminhao = (novoId: string) => {
     setCaminhaoId(novoId);
@@ -378,7 +408,7 @@ export function ModalNovoAbastecimento({
       setCaminhaoId(String(abastecimentoEdicao.caminhaoId || ''));
       setMotoristaId(String(abastecimentoEdicao.motoristaId || ''));
       setHodometroInput(
-        abastecimentoEdicao.hodometro > 0
+        abastecimentoEdicao.hodometro > 0 && !abastecimentoEdicao.hodometroEstimado
           ? String(abastecimentoEdicao.hodometro)
           : ''
       );
@@ -737,7 +767,7 @@ export function ModalNovoAbastecimento({
                   Hodômetro (km)
                 </span>
                 <span className="text-[11px] font-normal normal-case text-slate-400">
-                  Anterior: {ultimoHodometro.toLocaleString('pt-BR')} km
+                  Anterior à data: {ultimoHodometro.toLocaleString('pt-BR')} km
                 </span>
               </label>
               <input

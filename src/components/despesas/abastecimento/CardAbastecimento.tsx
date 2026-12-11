@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import {
   Fuel,
   Gauge,
@@ -11,8 +12,11 @@ import {
   Split,
   Code2,
   Lock,
+  TrendingUp,
+  Layers,
 } from 'lucide-react';
 import {
+  lerAbastecimentos,
   type Abastecimento,
   type ItemAbastecimento,
   type ResponsavelPagamentoAbastecimento,
@@ -42,6 +46,8 @@ interface CardAbastecimentoProps {
   onRestaurar?: (abastecimento: Abastecimento) => void;
   onExcluir?: () => void;
 }
+
+const VOLUME_MINIMO_CICLO_LITROS = 350;
 
 const CONFIG_RESPONSAVEL: Record<
   ResponsavelPagamentoAbastecimento,
@@ -76,6 +82,46 @@ function formatarMoeda(valor: number): string {
     style: 'currency',
     currency: 'BRL',
   });
+}
+
+function normalizarDataHora(valor: string): string {
+  const limpo = (valor || '').trim().replace(' ', 'T');
+  return limpo.length === 10 ? `${limpo}T00:00` : limpo.slice(0, 16);
+}
+
+function somarLitrosCombustivelAbastecimento(ab: Abastecimento): number {
+  const itens = ab.itens || [];
+  if (itens.length === 0) {
+    const descRaiz = String(
+      (ab as unknown as Record<string, unknown>).posto || ''
+    ).toLowerCase();
+    if (
+      descRaiz.includes('arla') ||
+      descRaiz.includes('aditivo') ||
+      descRaiz.includes('oleo') ||
+      descRaiz.includes('óleo')
+    ) {
+      return 0;
+    }
+    return Number((ab as unknown as Record<string, unknown>).litros || 0);
+  }
+
+  let litrosDiesel = 0;
+
+  for (const it of itens) {
+    const desc = (it.descricao || '').toLowerCase();
+    if (
+      desc.includes('arla') ||
+      desc.includes('aditivo') ||
+      desc.includes('oleo') ||
+      desc.includes('óleo')
+    ) {
+      continue;
+    }
+    litrosDiesel += Number(it.quantidade || 0);
+  }
+
+  return litrosDiesel;
 }
 
 export function agruparAbastecimentosPorResponsavel(
@@ -143,6 +189,24 @@ export function agruparAbastecimentosPorResponsavel(
   return resultado;
 }
 
+type ResultadoConsumoCard =
+  | {
+      tipo: 'fechado';
+      kmPorLitro: number;
+      kmPercorrido: number;
+      litrosCiclo: number;
+      hodometroBase: number;
+      qtdAbastecimentosNoCiclo: number;
+    }
+  | {
+      tipo: 'sem_hodometro';
+      litrosAtual: number;
+    }
+  | {
+      tipo: 'parcial';
+      litrosAtual: number;
+    };
+
 export function CardAbastecimento({
   grupo,
   nomeCaminhao,
@@ -163,6 +227,87 @@ export function CardAbastecimento({
       (it) =>
         despesaJaFoiPaga(`${ab.id}::${it.id}`) || despesaJaFoiPaga(it.id)
     );
+
+  const analiseCard = useMemo((): ResultadoConsumoCard | null => {
+    const litrosAtual = somarLitrosCombustivelAbastecimento(ab);
+    if (litrosAtual <= 0) return null;
+
+    const hodometroAtual = Number(ab.hodometro);
+    const temHodometroReal =
+      Number.isFinite(hodometroAtual) &&
+      hodometroAtual > 0 &&
+      !ab.hodometroEstimado;
+
+    if (!temHodometroReal) {
+      return {
+        tipo: 'sem_hodometro',
+        litrosAtual,
+      };
+    }
+
+    if (litrosAtual < VOLUME_MINIMO_CICLO_LITROS) {
+      return {
+        tipo: 'parcial',
+        litrosAtual,
+      };
+    }
+
+    const historicoCaminhao = lerAbastecimentos()
+      .filter(
+        (item) =>
+          !item.arquivado &&
+          String(item.caminhaoId) === String(ab.caminhaoId) &&
+          somarLitrosCombustivelAbastecimento(item) > 0
+      )
+      .sort((a, b) => {
+        const cmpData = normalizarDataHora(a.dataHora).localeCompare(
+          normalizarDataHora(b.dataHora)
+        );
+        if (cmpData !== 0) return cmpData;
+        return Number(a.hodometro || 0) - Number(b.hodometro || 0);
+      });
+
+    const idxAtual = historicoCaminhao.findIndex((item) => item.id === ab.id);
+    if (idxAtual <= 0) return null;
+
+    let litrosCiclo = litrosAtual;
+    let qtdAbastecimentosNoCiclo = 1;
+    let hodometroBase: number | null = null;
+
+    for (let i = idxAtual - 1; i >= 0; i--) {
+      const prev = historicoCaminhao[i];
+      const kmPrev = Number(prev.hodometro);
+      const litrosPrev = somarLitrosCombustivelAbastecimento(prev);
+      const prevTemHodometroReal =
+        Number.isFinite(kmPrev) && kmPrev > 0 && !prev.hodometroEstimado;
+
+      if (
+        prevTemHodometroReal &&
+        litrosPrev >= VOLUME_MINIMO_CICLO_LITROS &&
+        kmPrev < hodometroAtual
+      ) {
+        hodometroBase = kmPrev;
+        break;
+      }
+
+      litrosCiclo += litrosPrev;
+      qtdAbastecimentosNoCiclo += 1;
+    }
+
+    if (hodometroBase === null) return null;
+
+    const kmPercorrido = hodometroAtual - hodometroBase;
+    if (kmPercorrido <= 0) return null;
+
+    return {
+      tipo: 'fechado',
+      kmPorLitro: kmPercorrido / litrosCiclo,
+      kmPercorrido,
+      litrosCiclo,
+      hodometroBase,
+      qtdAbastecimentosNoCiclo,
+    };
+  }, [ab]);
 
   const mod = devModeModule as Record<string, unknown>;
   const useDevModeHook = mod.useDevMode as
@@ -197,6 +342,67 @@ export function CardAbastecimento({
             >
               {cfg.label}
             </span>
+
+            {analiseCard?.tipo === 'fechado' && (
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25"
+                title={
+                  analiseCard.qtdAbastecimentosNoCiclo > 1
+                    ? `Ciclo consolidado (${analiseCard.qtdAbastecimentosNoCiclo} abastecimentos): ${analiseCard.kmPercorrido.toLocaleString(
+                        'pt-BR',
+                        { maximumFractionDigits: 1 }
+                      )} km (${analiseCard.hodometroBase.toLocaleString(
+                        'pt-BR'
+                      )} → ${ab.hodometro.toLocaleString(
+                        'pt-BR'
+                      )} km) ÷ ${analiseCard.litrosCiclo.toLocaleString(
+                        'pt-BR',
+                        { maximumFractionDigits: 2 }
+                      )} L acumulados`
+                    : `Trecho: ${analiseCard.kmPercorrido.toLocaleString(
+                        'pt-BR',
+                        { maximumFractionDigits: 1 }
+                      )} km (${analiseCard.hodometroBase.toLocaleString(
+                        'pt-BR'
+                      )} → ${ab.hodometro.toLocaleString(
+                        'pt-BR'
+                      )} km) ÷ ${analiseCard.litrosCiclo.toLocaleString(
+                        'pt-BR',
+                        { maximumFractionDigits: 2 }
+                      )} L`
+                }
+              >
+                <TrendingUp className="w-3 h-3" />
+                {analiseCard.kmPorLitro.toLocaleString('pt-BR', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}{' '}
+                km/L
+                {analiseCard.qtdAbastecimentosNoCiclo > 1
+                  ? ` (${analiseCard.qtdAbastecimentosNoCiclo}x)`
+                  : ''}
+              </span>
+            )}
+
+            {analiseCard?.tipo === 'sem_hodometro' && (
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                title="Hodômetro não informado neste lançamento: os litros serão somados automaticamente ao próximo abastecimento com leitura de hodômetro"
+              >
+                <Layers className="w-3 h-3 text-slate-400" />
+                Hodômetro não informado (acumulando)
+              </span>
+            )}
+
+            {analiseCard?.tipo === 'parcial' && (
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                title={`Abastecimento parcial (< ${VOLUME_MINIMO_CICLO_LITROS} L): será somado automaticamente ao próximo abastecimento para calcular o consumo real`}
+              >
+                <Layers className="w-3 h-3 text-slate-400" />
+                Parcial (acumulando)
+              </span>
+            )}
 
             {bloqueadoPorPagamento && (
               <span
@@ -236,6 +442,15 @@ export function CardAbastecimento({
               <Gauge className="w-3.5 h-3.5 text-slate-400" />
               {ab.hodometro.toLocaleString('pt-BR')} km
               {ab.hodometroEstimado ? ' (anterior)' : ''}
+              {analiseCard?.tipo === 'fechado' && (
+                <span className="text-slate-400">
+                  (+
+                  {analiseCard.kmPercorrido.toLocaleString('pt-BR', {
+                    maximumFractionDigits: 1,
+                  })}{' '}
+                  km)
+                </span>
+              )}
             </span>
 
             {ab.notaFiscal && (

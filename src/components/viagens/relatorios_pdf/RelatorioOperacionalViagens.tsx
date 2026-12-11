@@ -81,14 +81,20 @@ export function RelatorioOperacionalViagens({
   ]);
 
   const filtradas = useMemo(() => {
-    return viagens.filter((v) => {
-      if (dataInicio && (!v.data || v.data < dataInicio)) return false;
-      if (dataFim && (!v.data || v.data > dataFim)) return false;
-      if (caminhaoId && String(v.caminhaoId) !== caminhaoId) return false;
-      const qtdPerdida = Number((v as any).quantidadeAnimaisPerdidos || 0);
-      if (apenasComPerdas && qtdPerdida <= 0) return false;
-      return true;
-    });
+    return viagens
+      .filter((v) => {
+        if (dataInicio && (!v.data || v.data < dataInicio)) return false;
+        if (dataFim && (!v.data || v.data > dataFim)) return false;
+        if (caminhaoId && String(v.caminhaoId) !== caminhaoId) return false;
+        const qtdPerdida = Number((v as any).quantidadeAnimaisPerdidos || 0);
+        if (apenasComPerdas && qtdPerdida <= 0) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const cmpData = (a.data || '').localeCompare(b.data || '');
+        if (cmpData !== 0) return cmpData;
+        return (a.dataCriacao || '').localeCompare(b.dataCriacao || '');
+      });
   }, [viagens, dataInicio, dataFim, caminhaoId, apenasComPerdas]);
 
   useEffect(() => {

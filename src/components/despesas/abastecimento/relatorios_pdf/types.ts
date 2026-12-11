@@ -56,24 +56,67 @@ export function abastecimentoEstaPagoPdf(ab: Abastecimento): boolean {
   );
 }
 
-export function resumirItensAbastecimento(ab: Abastecimento): {
+function normalizarChaveResponsavel(raw: unknown): string {
+  const txt = String(raw || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+  if (!txt) return 'minha_despesa';
+  if (txt.includes('ressarc') || txt.includes('reembols')) {
+    return 'frigorifico_ressarce';
+  }
+  if (txt.includes('descont') || txt.includes('abat')) {
+    return 'frigorifico_desconta';
+  }
+  if (
+    txt.includes('minha') ||
+    txt.includes('propri') ||
+    txt.includes('empresa')
+  ) {
+    return 'minha_despesa';
+  }
+  return txt;
+}
+
+export function resumirItensAbastecimento(
+  ab: Abastecimento,
+  responsavelFiltro?: string
+): {
   litros: number;
   valorTotal: number;
   descricaoItens: string;
   responsaveis: string[];
+  correspondeResponsavel: boolean;
 } {
+  const objAb = ab as unknown as Record<string, unknown>;
+  const respRaizBruto =
+    objAb.responsavelPagamento ??
+    objAb.responsavel ??
+    objAb.tipoResponsavel ??
+    objAb.pagadorDespesa;
+  const respRaiz = normalizarChaveResponsavel(respRaizBruto);
   const itens = ab.itens || [];
+
+  const filtroNorm =
+    !responsavelFiltro || responsavelFiltro === 'todos'
+      ? null
+      : normalizarChaveResponsavel(responsavelFiltro);
+
   if (itens.length === 0) {
-    const litros = Number((ab as any).litros || 0);
-    const valorTotal = Number((ab as any).valorTotal || (ab as any).valor || 0);
-    const resp = String((ab as any).responsavelPagamento || 'minha_despesa');
+    const litros = Number(objAb.litros || 0);
+    const valorTotal = Number(objAb.valorTotal || objAb.valor || 0);
+    const corresponde = !filtroNorm || respRaiz === filtroNorm;
+
     return {
-      litros,
-      valorTotal,
+      litros: corresponde ? litros : 0,
+      valorTotal: corresponde ? valorTotal : 0,
       descricaoItens: String(
-        (ab as any).posto || (ab as any).observacoes || 'Abastecimento'
+        objAb.posto || objAb.observacoes || 'Abastecimento'
       ),
-      responsaveis: [resp],
+      responsaveis: [respRaiz],
+      correspondeResponsavel: corresponde,
     };
   }
 
@@ -81,30 +124,41 @@ export function resumirItensAbastecimento(ab: Abastecimento): {
   let valorTotal = 0;
   const descricoes: string[] = [];
   const respSet = new Set<string>();
+  let encontrouItemCorrespondente = false;
 
   for (const it of itens) {
-    const l = Number((it as any).litros || (it as any).quantidade || 0);
-    const v = Number((it as any).valorTotal || (it as any).valor || 0);
-    litros += l;
-    valorTotal += v;
-    if ((it as any).tipo || (it as any).descricao) {
-      descricoes.push(String((it as any).tipo || (it as any).descricao));
-    }
-    respSet.add(
-      String(
-        (it as any).responsavelPagamento ||
-          (ab as any).responsavelPagamento ||
-          'minha_despesa'
-      )
-    );
+    const objIt = it as unknown as Record<string, unknown>;
+    const respItemBruto =
+      objIt.responsavelPagamento ??
+      objIt.responsavel ??
+      objIt.tipoResponsavel ??
+      objIt.pagadorDespesa;
+    const respItem =
+      respItemBruto !== undefined &&
+      respItemBruto !== null &&
+      respItemBruto !== ''
+        ? normalizarChaveResponsavel(respItemBruto)
+        : respRaiz;
+
+    respSet.add(respItem);
+
+    if (filtroNorm && respItem !== filtroNorm) continue;
+
+    encontrouItemCorrespondente = true;
+    litros += Number(objIt.litros || objIt.quantidade || 0);
+    valorTotal += Number(objIt.valorTotal || objIt.valor || 0);
+
+    const descItem = String(objIt.tipo || objIt.descricao || '').trim();
+    if (descItem) descricoes.push(descItem);
   }
 
   return {
     litros,
     valorTotal,
     descricaoItens:
-      descricoes.join(', ') || String((ab as any).posto || 'Combustível'),
+      descricoes.join(', ') || String(objAb.posto || 'Combustível'),
     responsaveis: Array.from(respSet),
+    correspondeResponsavel: !filtroNorm || encontrouItemCorrespondente,
   };
 }
 

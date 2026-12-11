@@ -9,6 +9,7 @@ import {
   LABELS_RESPONSAVEL,
   resumirItensAbastecimento,
   type FiltroInicialAbastecimentosPDF,
+  type OpcaoSimples,
   type ResponsavelFiltroAbastecimento,
 } from './types';
 
@@ -17,6 +18,7 @@ interface Props {
   onFiltrosAtivosChange: (ativo: boolean) => void;
   sinalLimpar: number;
   abastecimentos: Abastecimento[];
+  caminhoes?: OpcaoSimples[];
   mapaCaminhoes: Map<string, string>;
   mapaViagens: Map<string, string>;
   filtroInicial?: FiltroInicialAbastecimentosPDF | null;
@@ -27,6 +29,7 @@ export function RelatorioAbastecimentosResponsavel({
   onFiltrosAtivosChange,
   sinalLimpar,
   abastecimentos,
+  caminhoes,
   mapaCaminhoes,
   mapaViagens,
   filtroInicial,
@@ -37,41 +40,61 @@ export function RelatorioAbastecimentosResponsavel({
         ? filtroInicial.responsavel
         : 'frigorifico_ressarce'
     );
+  const [caminhaoId, setCaminhaoId] = useState<string>('');
   const [dataInicio, setDataInicio] = useState(filtroInicial?.dataInicio || '');
   const [dataFim, setDataFim] = useState(filtroInicial?.dataFim || '');
   const [apenasPendentes, setApenasPendentes] = useState(false);
 
+  const listaCaminhoes = useMemo<OpcaoSimples[]>(() => {
+    if (caminhoes && caminhoes.length > 0) return caminhoes;
+    return Array.from(mapaCaminhoes.entries()).map(([id, nome]) => ({
+      id,
+      nome,
+    }));
+  }, [caminhoes, mapaCaminhoes]);
+
   useEffect(() => {
     if (sinalLimpar === 0) return;
+    setCaminhaoId('');
     setDataInicio('');
     setDataFim('');
     setApenasPendentes(false);
   }, [sinalLimpar]);
 
   useEffect(() => {
-    onFiltrosAtivosChange(Boolean(dataInicio || dataFim || apenasPendentes));
-  }, [dataInicio, dataFim, apenasPendentes, onFiltrosAtivosChange]);
+    onFiltrosAtivosChange(
+      Boolean(caminhaoId || dataInicio || dataFim || apenasPendentes)
+    );
+  }, [caminhaoId, dataInicio, dataFim, apenasPendentes, onFiltrosAtivosChange]);
 
   const filtrados = useMemo(() => {
-    return abastecimentos.filter((ab) => {
-      const dataIso = extrairDataIsoAbastecimento(ab.dataHora);
-      if (dataInicio && (!dataIso || dataIso < dataInicio)) return false;
-      if (dataFim && (!dataIso || dataIso > dataFim)) return false;
-      if (apenasPendentes && abastecimentoEstaPagoPdf(ab)) return false;
-      if (responsavel !== 'todos') {
-        const resumo = resumirItensAbastecimento(ab);
-        if (!resumo.responsaveis.includes(responsavel)) return false;
-      }
-      return true;
-    });
-  }, [abastecimentos, responsavel, dataInicio, dataFim, apenasPendentes]);
+    return abastecimentos
+      .filter((ab) => {
+        const dataIso = extrairDataIsoAbastecimento(ab.dataHora);
+        if (dataInicio && (!dataIso || dataIso < dataInicio)) return false;
+        if (dataFim && (!dataIso || dataIso > dataFim)) return false;
+        if (caminhaoId && String(ab.caminhaoId) !== caminhaoId) return false;
+        if (apenasPendentes && abastecimentoEstaPagoPdf(ab)) return false;
+
+        const resumo = resumirItensAbastecimento(ab, responsavel);
+        return resumo.correspondeResponsavel;
+      })
+      .sort((a, b) => (a.dataHora || '').localeCompare(b.dataHora || ''));
+  }, [
+    abastecimentos,
+    responsavel,
+    caminhaoId,
+    dataInicio,
+    dataFim,
+    apenasPendentes,
+  ]);
 
   useEffect(() => {
     let somaLitros = 0;
     let somaValor = 0;
 
     const linhas = filtrados.map((ab) => {
-      const resumo = resumirItensAbastecimento(ab);
+      const resumo = resumirItensAbastecimento(ab, responsavel);
       somaLitros += resumo.litros;
       somaValor += resumo.valorTotal;
 
@@ -99,6 +122,7 @@ export function RelatorioAbastecimentosResponsavel({
       nomeArquivo: `abastecimentos-${responsavel}-${new Date().toISOString().slice(0, 10)}.pdf`,
       filtrosResumo: [
         `Responsável: ${tituloResp}`,
+        ...(caminhaoId ? [`Caminhão: ${mapaCaminhoes.get(caminhaoId)}`] : []),
         ...(apenasPendentes ? ['Somente em aberto'] : []),
         ...(dataInicio || dataFim
           ? [`Período: ${dataInicio || 'Início'} a ${dataFim || 'Hoje'}`]
@@ -133,6 +157,7 @@ export function RelatorioAbastecimentosResponsavel({
   }, [
     filtrados,
     responsavel,
+    caminhaoId,
     dataInicio,
     dataFim,
     apenasPendentes,
@@ -158,6 +183,24 @@ export function RelatorioAbastecimentosResponsavel({
           <option value="frigorifico_desconta">Frigorífico desconta</option>
           <option value="minha_despesa">Minha despesa</option>
           <option value="todos">Todos</option>
+        </select>
+      </div>
+
+      <div>
+        <label className="block text-[11px] font-semibold text-slate-400 uppercase mb-1">
+          Caminhão
+        </label>
+        <select
+          value={caminhaoId}
+          onChange={(e) => setCaminhaoId(e.target.value)}
+          className="w-full h-8 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+        >
+          <option value="">Todos os caminhões</option>
+          {listaCaminhoes.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.nome}
+            </option>
+          ))}
         </select>
       </div>
 

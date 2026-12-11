@@ -35,6 +35,7 @@ interface TrechoConsumo {
   kmPercorrido: number;
   litros: number;
   valor: number;
+  qtdAbastecimentos: number;
   litrosPorKm: number;
   litrosPor100Km: number;
   kmPorLitro: number;
@@ -56,6 +57,54 @@ interface ResumoCaminhaoConsumo {
   piorTrechoLKm: number;
 }
 
+const VOLUME_MINIMO_CICLO_LITROS = 350;
+
+function obterLitrosCombustivelReais(ab: Abastecimento): number {
+  const itens = ab.itens || [];
+  if (itens.length === 0) {
+    const descRaiz = String(
+      (ab as unknown as Record<string, unknown>).posto || ''
+    ).toLowerCase();
+    if (
+      descRaiz.includes('arla') ||
+      descRaiz.includes('aditivo') ||
+      descRaiz.includes('oleo') ||
+      descRaiz.includes('óleo')
+    ) {
+      return 0;
+    }
+    return Number((ab as unknown as Record<string, unknown>).litros || 0);
+  }
+
+  let litrosDiesel = 0;
+  for (const it of itens) {
+    const desc = String(
+      (it as unknown as Record<string, unknown>).descricao ||
+        (it as unknown as Record<string, unknown>).tipo ||
+        ''
+    ).toLowerCase();
+    if (
+      desc.includes('arla') ||
+      desc.includes('aditivo') ||
+      desc.includes('oleo') ||
+      desc.includes('óleo')
+    ) {
+      continue;
+    }
+    litrosDiesel += Number(
+      (it as unknown as Record<string, unknown>).quantidade ||
+        (it as unknown as Record<string, unknown>).litros ||
+        0
+    );
+  }
+
+  return litrosDiesel;
+}
+
+function formatarDataCurta(dataBr: string): string {
+  return dataBr.length >= 5 ? dataBr.slice(0, 5) : dataBr;
+}
+
 export function RelatorioMediaConsumoKm({
   onPayloadChange,
   onFiltrosAtivosChange,
@@ -73,6 +122,7 @@ export function RelatorioMediaConsumoKm({
   const [dataFim, setDataFim] = useState<string>(filtroInicial?.dataFim || '');
   const [usarBaseAnteriorPeriodo, setUsarBaseAnteriorPeriodo] =
     useState<boolean>(true);
+  const [agruparParciais, setAgruparParciais] = useState<boolean>(true);
 
   useEffect(() => {
     if (sinalLimpar === 0) return;
@@ -80,17 +130,25 @@ export function RelatorioMediaConsumoKm({
     setDataInicio('');
     setDataFim('');
     setUsarBaseAnteriorPeriodo(true);
+    setAgruparParciais(true);
   }, [sinalLimpar]);
 
   useEffect(() => {
     onFiltrosAtivosChange(
-      Boolean(caminhaoId || dataInicio || dataFim || !usarBaseAnteriorPeriodo)
+      Boolean(
+        caminhaoId ||
+          dataInicio ||
+          dataFim ||
+          !usarBaseAnteriorPeriodo ||
+          !agruparParciais
+      )
     );
   }, [
     caminhaoId,
     dataInicio,
     dataFim,
     usarBaseAnteriorPeriodo,
+    agruparParciais,
     onFiltrosAtivosChange,
   ]);
 
@@ -121,72 +179,99 @@ export function RelatorioMediaConsumoKm({
       const caminhaoNome =
         mapaCaminhoes.get(cId) || `Caminhão #${cId}`;
 
-      const comHodometro = listaCaminhao.filter((ab) => {
-        const km = extrairHodometroAbastecimento(ab);
-        if (km === null) {
+      const apenasCombustivel = listaCaminhao.filter(
+        (ab) => obterLitrosCombustivelReais(ab) > 0
+      );
+
+      let ancora: Abastecimento | null = null;
+      let litrosAcumulados = 0;
+      let valorAcumulado = 0;
+      let qtdAcumulada = 0;
+
+      for (const atual of apenasCombustivel) {
+        const kmAtual = extrairHodometroAbastecimento(atual);
+        const temHodometroReal = kmAtual !== null && !atual.hodometroEstimado;
+        const litrosAtual = obterLitrosCombustivelReais(atual);
+        const { valorCombustivel } = resumirCombustivelParaMedia(atual);
+
+        if (!temHodometroReal) {
           registrosSemHodometro += 1;
-          return false;
-        }
-        return true;
-      });
-
-      for (let i = 1; i < comHodometro.length; i++) {
-        const anterior = comHodometro[i - 1];
-        const atual = comHodometro[i];
-
-        const dataAtualIso = extrairDataIsoAbastecimento(atual.dataHora);
-        const dataAnteriorIso = extrairDataIsoAbastecimento(anterior.dataHora);
-
-        if (dataInicio && (!dataAtualIso || dataAtualIso < dataInicio)) {
-          continue;
-        }
-        if (dataFim && (!dataAtualIso || dataAtualIso > dataFim)) {
-          continue;
-        }
-        if (
-          !usarBaseAnteriorPeriodo &&
-          dataInicio &&
-          (!dataAnteriorIso || dataAnteriorIso < dataInicio)
-        ) {
+          if (ancora && agruparParciais) {
+            litrosAcumulados += litrosAtual;
+            valorAcumulado += valorCombustivel;
+            qtdAcumulada += 1;
+          }
           continue;
         }
 
-        const kmAnterior = extrairHodometroAbastecimento(anterior)!;
-        const kmAtual = extrairHodometroAbastecimento(atual)!;
+        const ehAbastecimentoCompleto =
+          !agruparParciais || litrosAtual >= VOLUME_MINIMO_CICLO_LITROS;
+
+        if (!ancora) {
+          if (ehAbastecimentoCompleto) {
+            ancora = atual;
+            litrosAcumulados = 0;
+            valorAcumulado = 0;
+            qtdAcumulada = 0;
+          }
+          continue;
+        }
+
+        litrosAcumulados += litrosAtual;
+        valorAcumulado += valorCombustivel;
+        qtdAcumulada += 1;
+
+        if (!ehAbastecimentoCompleto) {
+          continue;
+        }
+
+        const kmAnterior = extrairHodometroAbastecimento(ancora)!;
         const kmPercorrido = Number((kmAtual - kmAnterior).toFixed(1));
 
-        const { litrosCombustivel, valorCombustivel } =
-          resumirCombustivelParaMedia(atual);
+        const dataAtualIso = extrairDataIsoAbastecimento(atual.dataHora);
+        const dataAnteriorIso = extrairDataIsoAbastecimento(ancora.dataHora);
 
-        if (kmPercorrido <= 0 || litrosCombustivel <= 0) {
+        const dentroFiltroData =
+          (!dataInicio || (dataAtualIso && dataAtualIso >= dataInicio)) &&
+          (!dataFim || (dataAtualIso && dataAtualIso <= dataFim)) &&
+          (usarBaseAnteriorPeriodo ||
+            !dataInicio ||
+            (dataAnteriorIso && dataAnteriorIso >= dataInicio));
+
+        if (kmPercorrido <= 0 || litrosAcumulados <= 0) {
           trechosInvalidosKm += 1;
-          continue;
+        } else if (dentroFiltroData) {
+          const litrosPorKm = litrosAcumulados / kmPercorrido;
+          const litrosPor100Km = litrosPorKm * 100;
+          const kmPorLitro = kmPercorrido / litrosAcumulados;
+          const custoPorKm = valorAcumulado / kmPercorrido;
+
+          todosTrechos.push({
+            id: atual.id,
+            caminhaoId: cId,
+            caminhaoNome,
+            motoristaNome: atual.motoristaId
+              ? mapaMotoristas.get(String(atual.motoristaId)) || '—'
+              : 'Sem motorista',
+            dataAnterior: formatarDataBrAbastecimento(ancora.dataHora),
+            dataAtual: formatarDataBrAbastecimento(atual.dataHora),
+            kmAnterior,
+            kmAtual,
+            kmPercorrido,
+            litros: litrosAcumulados,
+            valor: valorAcumulado,
+            qtdAbastecimentos: qtdAcumulada,
+            litrosPorKm,
+            litrosPor100Km,
+            kmPorLitro,
+            custoPorKm,
+          });
         }
 
-        const litrosPorKm = litrosCombustivel / kmPercorrido;
-        const litrosPor100Km = litrosPorKm * 100;
-        const kmPorLitro = kmPercorrido / litrosCombustivel;
-        const custoPorKm = valorCombustivel / kmPercorrido;
-
-        todosTrechos.push({
-          id: atual.id,
-          caminhaoId: cId,
-          caminhaoNome,
-          motoristaNome: atual.motoristaId
-            ? mapaMotoristas.get(String(atual.motoristaId)) || '—'
-            : 'Sem motorista',
-          dataAnterior: formatarDataBrAbastecimento(anterior.dataHora),
-          dataAtual: formatarDataBrAbastecimento(atual.dataHora),
-          kmAnterior,
-          kmAtual,
-          kmPercorrido,
-          litros: litrosCombustivel,
-          valor: valorCombustivel,
-          litrosPorKm,
-          litrosPor100Km,
-          kmPorLitro,
-          custoPorKm,
-        });
+        ancora = atual;
+        litrosAcumulados = 0;
+        valorAcumulado = 0;
+        qtdAcumulada = 0;
       }
     }
 
@@ -260,6 +345,7 @@ export function RelatorioMediaConsumoKm({
     dataInicio,
     dataFim,
     usarBaseAnteriorPeriodo,
+    agruparParciais,
     mapaCaminhoes,
     mapaMotoristas,
   ]);
@@ -308,15 +394,20 @@ export function RelatorioMediaConsumoKm({
               variacaoPct > 0 ? '(Acima)' : '(Econ.)'
             }`;
 
+      const infoLitros =
+        t.qtdAbastecimentos > 1
+          ? `${t.litros.toFixed(2)} L (${t.qtdAbastecimentos}x)`
+          : `${t.litros.toFixed(2)} L`;
+
       return [
-        `${t.dataAnterior} → ${t.dataAtual}`,
+        t.dataAtual,
+        `${formatarDataCurta(t.dataAnterior)} a ${formatarDataCurta(t.dataAtual)}`,
         t.caminhaoNome,
         t.motoristaNome,
-        `${t.kmAnterior.toLocaleString('pt-BR')} → ${t.kmAtual.toLocaleString('pt-BR')}`,
+        `${t.kmAnterior.toLocaleString('pt-BR')} - ${t.kmAtual.toLocaleString('pt-BR')}`,
         `${t.kmPercorrido.toFixed(1)} km`,
-        `${t.litros.toFixed(2)} L`,
+        infoLitros,
         `${t.litrosPorKm.toFixed(3)} L/km`,
-        `${t.litrosPor100Km.toFixed(1)} L`,
         `${t.kmPorLitro.toFixed(2)} km/L`,
         `${formatarMoeda(t.custoPorKm)}/km`,
         textoVar,
@@ -334,13 +425,20 @@ export function RelatorioMediaConsumoKm({
         `Período: ${dataInicio || 'Início'} a ${dataFim || 'Hoje'}`
       );
     }
+    filtrosResumo.push(
+      agruparParciais
+        ? `Modo: Consolidado por ciclo (>= ${VOLUME_MINIMO_CICLO_LITROS} L)`
+        : 'Modo: Trecho a trecho individual'
+    );
 
     const avisos: string[] = [
-      'Nota: A média geral é ponderada (Total de Litros ÷ Total de KM percorridos entre abastecimentos com hodômetro registrado).',
+      agruparParciais
+        ? `Nota: Abastecimentos parciais (< ${VOLUME_MINIMO_CICLO_LITROS} L) são acumulados automaticamente até o próximo abastecimento completo, desconsiderando Arla 32.`
+        : 'Nota: Cálculo trecho a trecho entre abastecimentos de combustível com hodômetro registrado, desconsiderando Arla 32.',
     ];
-    if (registrosSemHodometro > 0) {
+    if (registrosSemHodometro > 0 && !agruparParciais) {
       avisos.push(
-        `${registrosSemHodometro} lançamento(s) sem hodômetro informado foram desconsiderados do cálculo de distância.`
+        `${registrosSemHodometro} lançamento(s) sem hodômetro real informado foram desconsiderados.`
       );
     }
     if (trechosInvalidosKm > 0) {
@@ -352,7 +450,7 @@ export function RelatorioMediaConsumoKm({
     onPayloadChange({
       tipo: 'media_litro_km',
       titulo: 'Relatório Técnico de Consumo (Litro por KM)',
-      subtitulo: `${todosTrechos.length} intervalo(s) apurado(s)`,
+      subtitulo: `${todosTrechos.length} ciclo(s) apurado(s)`,
       orientacao: 'landscape',
       nomeArquivo: `consumo-litro-por-km-${new Date().toISOString().slice(0, 10)}.pdf`,
       filtrosResumo,
@@ -370,7 +468,7 @@ export function RelatorioMediaConsumoKm({
         },
         {
           label: 'Distância / Volume',
-          valor: `${kmGeral.toFixed(1)} km • ${litrosGeral.toFixed(1)} L`,
+          valor: `${kmGeral.toFixed(1)} km | ${litrosGeral.toFixed(1)} L`,
         },
         {
           label: 'Custo Médio Comb.',
@@ -382,7 +480,7 @@ export function RelatorioMediaConsumoKm({
       ],
       colunas: [
         'Caminhão',
-        'Trechos',
+        'Ciclos',
         'KM Apurado',
         'Litros',
         'Média (L/km)',
@@ -411,19 +509,19 @@ export function RelatorioMediaConsumoKm({
           ? [
               {
                 titulo:
-                  'Detalhamento Entre Cada Abastecimento (Ordem Cronológica)',
+                  'Detalhamento por Ciclo de Abastecimento (Ordem Cronológica)',
                 colunas: [
+                  'Data',
                   'Intervalo',
                   'Caminhão',
                   'Motorista',
-                  'Hodômetro (Ant. → Atual)',
+                  'Hodômetro (Ant. - Atual)',
                   'Distância',
                   'Litros',
                   'Consumo (L/km)',
-                  'L/100km',
                   'Rendimento',
-                  'R$/km',
-                  'Vs. Média Veículo',
+                  'Custo / KM',
+                  'Vs. Média',
                 ],
                 linhas: linhasTrechos,
               },
@@ -431,7 +529,15 @@ export function RelatorioMediaConsumoKm({
           : undefined,
       notaRodape: avisos.join(' '),
     });
-  }, [analiseConsumo, caminhaoId, dataInicio, dataFim, mapaCaminhoes, onPayloadChange]);
+  }, [
+    analiseConsumo,
+    caminhaoId,
+    dataInicio,
+    dataFim,
+    agruparParciais,
+    mapaCaminhoes,
+    onPayloadChange,
+  ]);
 
   return (
     <div className="space-y-3 text-xs">
@@ -481,12 +587,24 @@ export function RelatorioMediaConsumoKm({
       <label className="flex items-start gap-2 pt-1 text-slate-700 dark:text-slate-300 cursor-pointer">
         <input
           type="checkbox"
+          checked={agruparParciais}
+          onChange={(e) => setAgruparParciais(e.target.checked)}
+          className="rounded border-slate-300 text-brand-500 mt-0.5"
+        />
+        <span>
+          Consolidar abastecimentos parciais (&lt; {VOLUME_MINIMO_CICLO_LITROS} L) no ciclo seguinte
+        </span>
+      </label>
+
+      <label className="flex items-start gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+        <input
+          type="checkbox"
           checked={usarBaseAnteriorPeriodo}
           onChange={(e) => setUsarBaseAnteriorPeriodo(e.target.checked)}
           className="rounded border-slate-300 text-brand-500 mt-0.5"
         />
         <span>
-          Usar último abastecimento anterior ao período como hodômetro inicial do 1º trecho
+          Usar último ciclo anterior ao período como hodômetro inicial do 1º trecho
         </span>
       </label>
 
@@ -515,7 +633,7 @@ export function RelatorioMediaConsumoKm({
               </strong>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-500">Trechos calculados:</span>
+              <span className="text-slate-500">Ciclos calculados:</span>
               <strong className="font-mono">
                 {analiseConsumo.todosTrechos.length}
               </strong>
@@ -523,7 +641,7 @@ export function RelatorioMediaConsumoKm({
           </>
         ) : (
           <p className="text-[11px] text-amber-600 dark:text-amber-400">
-            São necessários pelo menos 2 abastecimentos com hodômetro registrado no mesmo caminhão para calcular o intervalo.
+            São necessários pelo menos 2 ciclos de combustível com hodômetro registrado no mesmo caminhão para calcular o intervalo.
           </p>
         )}
       </div>
