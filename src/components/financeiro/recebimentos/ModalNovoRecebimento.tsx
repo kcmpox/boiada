@@ -29,6 +29,10 @@ import {
   lerDadosWallet,
   type TipoPagadorWallet,
 } from '../../../storage/walletStorage';
+import {
+  lerDespesasPedagios,
+  type DespesaPedagio,
+} from '../../../storage/despesasPedagiosStorage';
 
 interface ModalNovoRecebimentoProps {
   aberto: boolean;
@@ -164,14 +168,6 @@ function lerArrayChave(chave: string): Record<string, unknown>[] {
   }
 }
 
-function lerPrimeiraChaveNaoVazia(chaves: string[]): Record<string, unknown>[] {
-  for (const chave of chaves) {
-    const lista = lerArrayChave(chave);
-    if (lista.length > 0) return lista;
-  }
-  return [];
-}
-
 function lerMovimentosWalletAbertos(
   idsJaPagos: Set<string>
 ): MovimentoWalletCandidato[] {
@@ -262,7 +258,9 @@ function extrairDespesasCandidatas(
     if (tipo === 'manutencao') {
       return String(reg.descricao || reg.servico || 'Manutenção');
     }
-    return String(reg.praca || reg.nome || reg.descricao || 'Pedágio');
+    return String(
+      reg.nomePedagio || reg.praca || reg.nome || reg.descricao || 'Pedágio'
+    );
   };
 
   const obterDetalhePai = (reg: Record<string, unknown>): string | undefined => {
@@ -369,6 +367,72 @@ function extrairDespesasCandidatas(
         valor: arredondar2(Number(reg.valorTotal ?? reg.valor ?? 0)),
       });
     }
+  }
+
+  return resultado;
+}
+
+function extrairPedagiosCandidatos(
+  registros: DespesaPedagio[],
+  idsAcertadas: Set<string>
+): DespesaCandidata[] {
+  const resultado: DespesaCandidata[] = [];
+
+  for (const reg of registros) {
+    if (reg.arquivado) continue;
+    const regId = String(reg.id ?? '');
+    if (!regId || idsAcertadas.has(regId)) continue;
+
+    const temExcedente = (reg.valorExcedentePagamento ?? 0) > 0;
+    const cobertoIntegralCarteira =
+      Boolean(reg.utilizouSaldoCarteiraTag) && !temExcedente;
+
+    // Pedágio pago integralmente pela carteira ou minha_despesa já tem situação "pago"
+    if (cobertoIntegralCarteira) continue;
+    if (reg.responsavelPagamento === 'minha_despesa') continue;
+
+    const natureza: NaturezaItem | null =
+      reg.responsavelPagamento === 'frigorifico_ressarce'
+        ? 'ressarcimento'
+        : reg.responsavelPagamento === 'frigorifico_desconta'
+          ? 'desconto'
+          : null;
+
+    if (!natureza) continue;
+
+    const valorPendente =
+      reg.utilizouSaldoCarteiraTag && temExcedente
+        ? reg.valorExcedentePagamento!
+        : reg.valor;
+
+    const valorArredondado = arredondar2(Number(valorPendente ?? 0));
+    if (valorArredondado <= 0) continue;
+
+    const rodovia = reg.rodovia ? String(reg.rodovia) : undefined;
+    const kmPraca =
+      reg.km !== undefined && reg.km !== null ? `KM ${reg.km}` : undefined;
+    const tagInfo = reg.tagOperadora
+      ? `${reg.tagOperadora}${reg.tagCodigo ? ` (${reg.tagCodigo})` : ''}`
+      : undefined;
+    const infoExcedente =
+      reg.utilizouSaldoCarteiraTag && temExcedente
+        ? 'Excedente da carteira'
+        : undefined;
+
+    resultado.push({
+      id: regId,
+      registroOriginalId: regId,
+      tipo: 'pedagio',
+      natureza,
+      data: String(reg.dataHora ?? '').slice(0, 10),
+      caminhaoId: String(reg.caminhaoId ?? ''),
+      descricao: reg.nomePedagio || 'Pedágio',
+      detalheExtra:
+        [rodovia, kmPraca, tagInfo, infoExcedente]
+          .filter(Boolean)
+          .join(' • ') || undefined,
+      valor: valorArredondado,
+    });
   }
 
   return resultado;
@@ -510,11 +574,7 @@ export function ModalNovoRecebimento({
     const idsDespesasAcertadas = listarIdsDespesasJaAcertadas();
     const rawAbast = lerArrayChave('bt_despesas_abastecimentos');
     const rawManut = lerArrayChave('bt_despesas_manutencoes');
-    const rawPedag = lerPrimeiraChaveNaoVazia([
-      'bt_despesas_pedagios',
-      'bt_pedagios_lancamentos',
-      'bt_pedagios',
-    ]);
+    const rawPedag = lerDespesasPedagios();
 
     const idsAjustesPagos = listarIdsReembolsosEDescontosJaPagos();
     const movimentosWalletAbertos = lerMovimentosWalletAbertos(idsAjustesPagos);
@@ -534,11 +594,7 @@ export function ModalNovoRecebimento({
           'manutencao',
           idsDespesasAcertadas
         ),
-        ...extrairDespesasCandidatas(
-          rawPedag,
-          'pedagio',
-          idsDespesasAcertadas
-        ),
+        ...extrairPedagiosCandidatos(rawPedag, idsDespesasAcertadas),
       ],
       movimentosWallet: movimentosWalletAbertos,
     };

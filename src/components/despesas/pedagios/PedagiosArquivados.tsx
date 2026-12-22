@@ -35,7 +35,11 @@ export function PedagiosArquivados() {
   useEffect(() => {
     carregar();
     window.addEventListener('storage', carregar);
-    return () => window.removeEventListener('storage', carregar);
+    window.addEventListener('bt-despesas-pedagios-updated', carregar);
+    return () => {
+      window.removeEventListener('storage', carregar);
+      window.removeEventListener('bt-despesas-pedagios-updated', carregar);
+    };
   }, []);
 
   const { mapaCaminhoes, mapaMotoristas } = useMemo(() => {
@@ -122,10 +126,13 @@ export function PedagiosArquivados() {
                   ? mapaMotoristas.get(String(p.motoristaId))
                   : undefined
               }
+              mapaCaminhoes={mapaCaminhoes}
+              mapaMotoristas={mapaMotoristas}
               onEditar={(item) => setPassagemEmEdicao(item)}
               onEditarJson={(item) => setPassagemJsonEmEdicao(item)}
               onRestaurar={handleRestaurar}
               onExcluir={handleExcluir}
+              onAtualizado={carregar}
             />
           ))}
 

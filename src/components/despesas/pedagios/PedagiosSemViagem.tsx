@@ -235,7 +235,11 @@ export function PedagiosSemViagem() {
 
   useEffect(() => {
     window.addEventListener('storage', recarregar);
-    return () => window.removeEventListener('storage', recarregar);
+    window.addEventListener('bt-despesas-pedagios-updated', recarregar);
+    return () => {
+      window.removeEventListener('storage', recarregar);
+      window.removeEventListener('bt-despesas-pedagios-updated', recarregar);
+    };
   }, []);
 
   const {
@@ -246,7 +250,7 @@ export function PedagiosSemViagem() {
     mapaMotoristas,
   } = useMemo(() => {
     const todasPassagens = lerDespesasPedagios()
-      .filter((p) => !p.arquivado && !p.viagemId)
+      .filter((p) => !p.arquivado && !p.viagemId && !p.agrupadoEmId)
       .sort((a, b) => b.dataHora.localeCompare(a.dataHora));
 
     const listaPendentes: DespesaPedagio[] = [];

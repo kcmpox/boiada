@@ -7,6 +7,7 @@ import {
   Milestone,
   Factory,
   Handshake,
+  Tag,
   ChevronRight,
 } from 'lucide-react';
 import { rootRoute } from './root';
@@ -21,22 +22,27 @@ import {
   salvarFrigorificos,
   listarIntermediarios,
   salvarIntermediarios,
+  listarTagsPedagio,
+  salvarTagsPedagio,
   type Motorista,
   type Caminhao,
   type Pedagio,
   type Frigorifico,
   type Intermediario,
+  type TagPedagio,
 } from '../storage/cadastrosStorage';
 import { SecaoMotoristas } from '../components/cadastros/SecaoMotoristas';
 import { SecaoCaminhoes } from '../components/cadastros/SecaoCaminhoes';
 import { SecaoPedagios } from '../components/cadastros/SecaoPedagios';
 import { SecaoFrigorificos } from '../components/cadastros/SecaoFrigorificos';
 import { SecaoIntermediarios } from '../components/cadastros/SecaoIntermediarios';
+import { SecaoTagsPedagio } from '../components/cadastros/SecaoTagsPedagio';
 
 type CategoriaCadastroId =
   | 'caminhoes'
   | 'motoristas'
   | 'pedagios'
+  | 'tags-pedagio'
   | 'frigorificos'
   | 'intermediarios';
 
@@ -60,15 +66,25 @@ const CATEGORIAS: CategoriaCadastro[] = [
     id: 'motoristas',
     titulo: 'Motoristas',
     subtitulo: 'Equipe e ajuda de custo mensal',
-    descricaoArea: 'Controle a equipe de motoristas responsáveis pelas viagens e suas ajudas de custo.',
+    descricaoArea:
+      'Controle a equipe de motoristas responsáveis pelas viagens e suas ajudas de custo.',
     icon: UserCheck,
   },
   {
     id: 'pedagios',
     titulo: 'Pedágios',
     subtitulo: 'Praças, rodovias e coordenadas',
-    descricaoArea: 'Cadastre as praças de pedágio recorrentes nas rotas com rodovia, direção e coordenadas.',
+    descricaoArea:
+      'Cadastre as praças de pedágio recorrentes nas rotas com rodovia, direção e coordenadas.',
     icon: Milestone,
+  },
+  {
+    id: 'tags-pedagio',
+    titulo: 'Tags de Pedágio',
+    subtitulo: 'Sem Parar, Caixa e vale-pedágio',
+    descricaoArea:
+      'Cadastre múltiplas tags por caminhão (ex: Sem Parar e Caixa) e informe se possuem opção de vale-pedágio.',
+    icon: Tag,
   },
   {
     id: 'frigorificos',
@@ -81,16 +97,25 @@ const CATEGORIAS: CategoriaCadastro[] = [
     id: 'intermediarios',
     titulo: 'Intermediários',
     subtitulo: 'Transportadoras e agenciadoras',
-    descricaoArea: 'Gerencie as empresas contratantes (ex: Trader Transporte) que repassam os fretes.',
+    descricaoArea:
+      'Gerencie as empresas contratantes (ex: Trader Transporte) que repassam os fretes.',
     icon: Handshake,
   },
 ];
 
 function CadastrosPage() {
-  const [categoriaAtiva, setCategoriaAtiva] = useState<CategoriaCadastroId>('caminhoes');
-  const [motoristas, setMotoristas] = useState<Motorista[]>(() => listarMotoristas());
-  const [caminhoes, setCaminhoes] = useState<Caminhao[]>(() => listarCaminhoes());
+  const [categoriaAtiva, setCategoriaAtiva] =
+    useState<CategoriaCadastroId>('caminhoes');
+  const [motoristas, setMotoristas] = useState<Motorista[]>(() =>
+    listarMotoristas()
+  );
+  const [caminhoes, setCaminhoes] = useState<Caminhao[]>(() =>
+    listarCaminhoes()
+  );
   const [pedagios, setPedagios] = useState<Pedagio[]>(() => listarPedagios());
+  const [tagsPedagio, setTagsPedagio] = useState<TagPedagio[]>(() =>
+    listarTagsPedagio()
+  );
   const [frigorificos, setFrigorificos] = useState<Frigorifico[]>(() =>
     listarFrigorificos()
   );
@@ -111,6 +136,11 @@ function CadastrosPage() {
   const handleAtualizarPedagios = (novaLista: Pedagio[]) => {
     setPedagios(novaLista);
     salvarPedagios(novaLista);
+  };
+
+  const handleAtualizarTagsPedagio = (novaLista: TagPedagio[]) => {
+    setTagsPedagio(novaLista);
+    salvarTagsPedagio(novaLista);
   };
 
   const handleAtualizarFrigorificos = (novaLista: Frigorifico[]) => {
@@ -138,7 +168,8 @@ function CadastrosPage() {
             Cadastros
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Gerencie caminhões, motoristas, pedágios, frigoríficos e intermediários.
+            Gerencie caminhões, motoristas, pedágios, tags, frigoríficos e
+            intermediários.
           </p>
         </div>
       </div>
@@ -232,6 +263,14 @@ function CadastrosPage() {
             <SecaoPedagios
               pedagios={pedagios}
               onAtualizar={handleAtualizarPedagios}
+            />
+          )}
+
+          {categoriaAtiva === 'tags-pedagio' && (
+            <SecaoTagsPedagio
+              tags={tagsPedagio}
+              caminhoes={caminhoes}
+              onAtualizar={handleAtualizarTagsPedagio}
             />
           )}
 

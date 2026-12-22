@@ -13,18 +13,29 @@ import {
   Sparkles,
   Clock,
   CheckCircle2,
+  Wallet,
+  Layers,
 } from 'lucide-react';
 import {
   type DespesaPedagio,
   type ResponsavelPagamentoPedagio,
   RESPONSAVEIS_PAGAMENTO_PEDAGIO,
+  lerDespesasPedagios,
+  obterIdsMembrosGrupo,
+  sincronizarVinculosGrupoPedagio,
   salvarDespesaPedagio,
 } from '../../../storage/despesasPedagiosStorage';
 import {
   listarCaminhoes,
   listarMotoristas,
   listarPedagios,
+  listarTagsPedagio,
 } from '../../../storage/cadastrosStorage';
+import { calcularSaldoTag } from '../../../storage/carteiraTagsStorage';
+import {
+  type JanelaDuplicidadeMinutos,
+  buscarPossiveisDuplicidadesPedagio,
+} from '../../../storage/duplicidadePedagios';
 import * as viagensStorage from '../../../storage/viagensStorage';
 
 interface ModalNovoPedagioProps {
@@ -48,6 +59,12 @@ interface ViagemOption {
   dataHoraChegada?: string;
   arquivada?: boolean;
 }
+
+type RegistroComGrupo = DespesaPedagio & {
+  grupoDuplicidadeId?: string;
+  idsAgrupados?: string[];
+  agrupadoEmId?: string;
+};
 
 function obterDataHoraAtualLocal(): string {
   const agora = new Date();
@@ -79,6 +96,13 @@ function formatarDataHoraBr(iso?: string): string {
   const [ano, mes, dia] = (dataParte || '').split('-');
   if (!ano || !mes || !dia) return iso;
   return `${dia}/${mes}/${ano}${horaParte ? ` às ${horaParte.slice(0, 5)}` : ''}`;
+}
+
+function formatarMoeda(valor: number): string {
+  return valor.toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  });
 }
 
 function extrairTodasViagens(): ViagemOption[] {
@@ -164,6 +188,49 @@ function extrairTodasViagens(): ViagemOption[] {
   return Array.from(mapa.values()).sort((a, b) => b.data.localeCompare(a.data));
 }
 
+function resolverVinculosDeGrupo(
+  seedId: string,
+  candidatos: RegistroComGrupo[]
+): string[] {
+  const porId = new Map<string, RegistroComGrupo>();
+  for (const c of candidatos) porId.set(c.id, c);
+
+  const visitados = new Set<string>();
+  const fila = [seedId];
+
+  while (fila.length > 0) {
+    const atualId = fila.shift()!;
+    if (visitados.has(atualId)) continue;
+    visitados.add(atualId);
+
+    const atual = porId.get(atualId);
+    const grupoAtual = atual?.grupoDuplicidadeId;
+
+    for (const outro of candidatos) {
+      if (visitados.has(outro.id)) continue;
+
+      const mesmoGrupo =
+        Boolean(grupoAtual) && outro.grupoDuplicidadeId === grupoAtual;
+      const referenciadoPorAtual = Boolean(
+        atual?.idsAgrupados?.includes(outro.id)
+      );
+      const referenciaAtual = Boolean(outro.idsAgrupados?.includes(atualId));
+      const mesmoPai =
+        (atual?.agrupadoEmId && atual.agrupadoEmId === outro.id) ||
+        (outro.agrupadoEmId && outro.agrupadoEmId === atualId) ||
+        (atual?.agrupadoEmId &&
+          outro.agrupadoEmId &&
+          atual.agrupadoEmId === outro.agrupadoEmId);
+
+      if (mesmoGrupo || referenciadoPorAtual || referenciaAtual || mesmoPai) {
+        fila.push(outro.id);
+      }
+    }
+  }
+
+  return Array.from(visitados);
+}
+
 export function ModalNovoPedagio({
   aberto,
   passagemEdicao,
@@ -175,6 +242,7 @@ export function ModalNovoPedagio({
   const caminhoes = useMemo(() => listarCaminhoes(), [aberto]);
   const motoristas = useMemo(() => listarMotoristas(), [aberto]);
   const pedagiosCadastrados = useMemo(() => listarPedagios(), [aberto]);
+  const tagsCadastradas = useMemo(() => listarTagsPedagio(), [aberto]);
   const todasViagens = useMemo(() => extrairTodasViagens(), [aberto]);
 
   const [dataHora, setDataHora] = useState('');
@@ -186,7 +254,11 @@ export function ModalNovoPedagio({
   const [pedagioSelecionadoId, setPedagioSelecionadoId] = useState('');
   const [textoLivrePedagio, setTextoLivrePedagio] = useState('');
   const [valor, setValor] = useState('');
-  const [semParar, setSemParar] = useState(true);
+
+  // Tag & Carteira (vale-pedágio)
+  const [tagId, setTagId] = useState('');
+  const [utilizouSaldoCarteiraTag, setUtilizouSaldoCarteiraTag] =
+    useState(false);
   const [responsavelPagamento, setResponsavelPagamento] =
     useState<ResponsavelPagamentoPedagio>('frigorifico_ressarce');
 
@@ -196,9 +268,17 @@ export function ModalNovoPedagio({
   const [viagemId, setViagemId] = useState('');
   const [erro, setErro] = useState('');
 
+  // Detecção de duplicidade por proximidade de horário + seleção para card único
+  const [janelaDuplicidade, setJanelaDuplicidade] =
+    useState<JanelaDuplicidadeMinutos>(15);
+  const [idsDuplicidadeSelecionados, setIdsDuplicidadeSelecionados] = useState<
+    string[]
+  >([]);
+
   useEffect(() => {
     if (!aberto) return;
     setErro('');
+    setJanelaDuplicidade(15);
 
     if (passagemEdicao) {
       setDataHora(passagemEdicao.dataHora || obterDataHoraAtualLocal());
@@ -218,21 +298,47 @@ export function ModalNovoPedagio({
       setValor(
         passagemEdicao.valor !== undefined ? String(passagemEdicao.valor) : ''
       );
-      setSemParar(
-        passagemEdicao.semParar !== undefined ? passagemEdicao.semParar : true
+
+      const tagEdicao =
+        passagemEdicao.caminhaoId && passagemEdicao.tagId
+          ? tagsCadastradas.find(
+              (t) =>
+                String(t.id) === String(passagemEdicao.tagId) &&
+                String(t.caminhaoId ?? '') === String(passagemEdicao.caminhaoId)
+            )
+          : undefined;
+      const podeCarteiraEdicao = Boolean(tagEdicao?.possuiValePedagio);
+
+      setTagId(tagEdicao ? tagEdicao.id : '');
+      setUtilizouSaldoCarteiraTag(
+        Boolean(passagemEdicao.utilizouSaldoCarteiraTag && podeCarteiraEdicao)
       );
       setResponsavelPagamento(
         passagemEdicao.responsavelPagamento || 'frigorifico_ressarce'
       );
       setModoVinculoViagem(passagemEdicao.viagemId ? 'lista' : 'horario');
       setViagemId(passagemEdicao.viagemId || '');
+
+      const todos = lerDespesasPedagios();
+      const membros = obterIdsMembrosGrupo(passagemEdicao.id, todos).filter(
+        (id) => id !== passagemEdicao.id
+      );
+      setIdsDuplicidadeSelecionados(membros);
       return;
     }
 
+    setIdsDuplicidadeSelecionados([]);
     const caminhaoPadraoId = caminhaoInicialId || '';
     const caminhaoObj = caminhaoPadraoId
       ? caminhoes.find((c) => c.id === caminhaoPadraoId)
       : undefined;
+
+    const tagsDoCaminhao = caminhaoPadraoId
+      ? tagsCadastradas.filter(
+          (t) =>
+            t.ativo && String(t.caminhaoId ?? '') === String(caminhaoPadraoId)
+        )
+      : [];
 
     setDataHora(obterDataHoraAtualLocal());
     setCaminhaoId(caminhaoPadraoId);
@@ -241,7 +347,8 @@ export function ModalNovoPedagio({
     setPedagioSelecionadoId(pedagiosCadastrados[0]?.id || '');
     setTextoLivrePedagio('');
     setValor('');
-    setSemParar(true);
+    setTagId(tagsDoCaminhao[0]?.id || '');
+    setUtilizouSaldoCarteiraTag(false);
     setResponsavelPagamento('frigorifico_ressarce');
     setModoVinculoViagem(viagemInicialId ? 'lista' : 'horario');
     setViagemId(viagemInicialId || '');
@@ -252,6 +359,7 @@ export function ModalNovoPedagio({
     viagemInicialId,
     caminhoes,
     pedagiosCadastrados,
+    tagsCadastradas,
   ]);
 
   useEffect(() => {
@@ -263,6 +371,25 @@ export function ModalNovoPedagio({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [aberto, onFechar]);
 
+  const tagsDisponiveis = useMemo(() => {
+    if (!caminhaoId) return [];
+    return tagsCadastradas.filter(
+      (t) => t.ativo && String(t.caminhaoId ?? '') === String(caminhaoId)
+    );
+  }, [tagsCadastradas, caminhaoId]);
+
+  const tagSelecionada = useMemo(() => {
+    if (!caminhaoId || !tagId) return undefined;
+    return tagsDisponiveis.find((t) => String(t.id) === String(tagId));
+  }, [tagsDisponiveis, caminhaoId, tagId]);
+
+  const tagPermiteCarteira = Boolean(tagSelecionada?.possuiValePedagio);
+
+  const saldoTagSelecionada = useMemo(() => {
+    if (!tagSelecionada || !tagPermiteCarteira) return null;
+    return calcularSaldoTag(tagSelecionada.id);
+  }, [tagSelecionada, tagPermiteCarteira, aberto]);
+
   const viagensFiltradasCaminhao = useMemo(() => {
     if (!caminhaoId) return todasViagens;
     return todasViagens.filter(
@@ -270,14 +397,12 @@ export function ModalNovoPedagio({
     );
   }, [todasViagens, caminhaoId]);
 
-  // Localiza viagem pelo intervalo exato [dataHoraSaida, dataHoraChegada] ou viagem em andamento no mesmo dia
   const viagemLocalizadaPorHorario = useMemo(() => {
     const tsPassagem = parseTimestamp(dataHora);
     if (tsPassagem === null) return undefined;
 
     const dataPassagem = dataHora.slice(0, 10);
 
-    // 1. Intervalo exato [saída, chegada]
     const exata = viagensFiltradasCaminhao.find((v) => {
       const tsSaida = parseTimestamp(v.dataHoraSaida);
       const tsChegada = parseTimestamp(v.dataHoraChegada);
@@ -286,7 +411,6 @@ export function ModalNovoPedagio({
     });
     if (exata) return exata;
 
-    // 2. Viagem com saída registrada sem chegada ainda, no mesmo dia
     return viagensFiltradasCaminhao.find((v) => {
       const tsSaida = parseTimestamp(v.dataHoraSaida);
       const tsChegada = parseTimestamp(v.dataHoraChegada);
@@ -301,6 +425,97 @@ export function ModalNovoPedagio({
       (p) => String(p.id) === String(pedagioSelecionadoId)
     );
   }, [modoPedagio, pedagioSelecionadoId, pedagiosCadastrados]);
+
+  const candidatosDuplicidade = useMemo(() => {
+    if (!aberto || !dataHora) return [];
+
+    const proximos = buscarPossiveisDuplicidadesPedagio({
+      dataHora,
+      janelaMinutos: janelaDuplicidade,
+      caminhaoId: caminhaoId || undefined,
+      pedagioId:
+        modoPedagio === 'cadastrado'
+          ? pedagioSelecionadoId || undefined
+          : undefined,
+      nomePedagio:
+        modoPedagio === 'cadastrado'
+          ? pedagioAtualObj?.nome
+          : textoLivrePedagio || undefined,
+      ignorarId: passagemEdicao?.id,
+    });
+
+    const mapa = new Map<
+      string,
+      { despesa: DespesaPedagio; diferencaMinutos: number; doGrupoAtual: boolean }
+    >();
+
+    for (const item of proximos) {
+      mapa.set(item.despesa.id, {
+        despesa: item.despesa,
+        diferencaMinutos: item.diferencaMinutos,
+        doGrupoAtual: false,
+      });
+    }
+
+    if (passagemEdicao) {
+      const todos = lerDespesasPedagios();
+      const membros = obterIdsMembrosGrupo(passagemEdicao.id, todos).filter(
+        (id) => id !== passagemEdicao.id
+      );
+      const tsAtual = parseTimestamp(dataHora);
+
+      for (const membroId of membros) {
+        const reg = todos.find((r) => r.id === membroId);
+        if (!reg) continue;
+        const tsReg = parseTimestamp(reg.dataHora);
+        const diffMin =
+          tsAtual !== null && tsReg !== null
+            ? Math.round(Math.abs(tsReg - tsAtual) / 60_000)
+            : 0;
+        const anterior = mapa.get(reg.id);
+        mapa.set(reg.id, {
+          despesa: reg,
+          diferencaMinutos: anterior ? anterior.diferencaMinutos : diffMin,
+          doGrupoAtual: true,
+        });
+      }
+    }
+
+    return Array.from(mapa.values()).sort((a, b) => {
+      if (a.doGrupoAtual !== b.doGrupoAtual) return a.doGrupoAtual ? -1 : 1;
+      return a.diferencaMinutos - b.diferencaMinutos;
+    });
+  }, [
+    aberto,
+    dataHora,
+    janelaDuplicidade,
+    caminhaoId,
+    modoPedagio,
+    pedagioSelecionadoId,
+    pedagioAtualObj,
+    textoLivrePedagio,
+    passagemEdicao,
+  ]);
+
+  const candidatosComGrupo = useMemo(
+    () => candidatosDuplicidade.map((c) => c.despesa as RegistroComGrupo),
+    [candidatosDuplicidade]
+  );
+
+  const toggleDuplicidadeComVinculo = (id: string) => {
+    const relacionados = resolverVinculosDeGrupo(id, candidatosComGrupo);
+    setIdsDuplicidadeSelecionados((prev) => {
+      const setPrev = new Set(prev);
+      const todosJaMarcados = relacionados.every((relId) => setPrev.has(relId));
+
+      if (todosJaMarcados) {
+        for (const relId of relacionados) setPrev.delete(relId);
+      } else {
+        for (const relId of relacionados) setPrev.add(relId);
+      }
+      return Array.from(setPrev);
+    });
+  };
 
   const coordenadasAtivas = useMemo(() => {
     if (
@@ -334,15 +549,76 @@ export function ModalNovoPedagio({
 
   if (!aberto) return null;
 
+  const valorNumericoPreview = Number(valor.trim().replace(',', '.'));
+  const valorValidoPreview =
+    !Number.isNaN(valorNumericoPreview) && valorNumericoPreview > 0;
+
+  const saldoDisponivel = Math.max(0, saldoTagSelecionada ?? 0);
+  const usandoCarteiraEfetivo = Boolean(
+    utilizouSaldoCarteiraTag && tagSelecionada && tagPermiteCarteira
+  );
+
+  const valorCobertoCarteira = usandoCarteiraEfetivo
+    ? Math.min(valorValidoPreview ? valorNumericoPreview : 0, saldoDisponivel)
+    : 0;
+
+  const valorExcedente = usandoCarteiraEfetivo
+    ? Math.max(
+        0,
+        Number(
+          (
+            (valorValidoPreview ? valorNumericoPreview : 0) - saldoDisponivel
+          ).toFixed(2)
+        )
+      )
+    : valorValidoPreview
+      ? valorNumericoPreview
+      : 0;
+
+  const precisaResponsavelPagamento =
+    !usandoCarteiraEfetivo || valorExcedente > 0;
+
   const handleTrocarCaminhao = (novoId: string) => {
     setCaminhaoId(novoId);
     setViagemId('');
+
     if (!novoId) {
       setMotoristaId('');
+      setTagId('');
+      setUtilizouSaldoCarteiraTag(false);
       return;
     }
+
     const encontrado = caminhoes.find((c) => c.id === novoId);
     setMotoristaId(encontrado?.motoristaId || '');
+
+    const tagsDoNovo = tagsCadastradas.filter(
+      (t) => t.ativo && String(t.caminhaoId ?? '') === String(novoId)
+    );
+    if (tagsDoNovo.length > 0) {
+      setTagId(tagsDoNovo[0].id);
+      if (!tagsDoNovo[0].possuiValePedagio) {
+        setUtilizouSaldoCarteiraTag(false);
+      }
+    } else {
+      setTagId('');
+      setUtilizouSaldoCarteiraTag(false);
+    }
+  };
+
+  const handleTrocarTag = (novoTagId: string) => {
+    if (!caminhaoId) {
+      setTagId('');
+      setUtilizouSaldoCarteiraTag(false);
+      return;
+    }
+    setTagId(novoTagId);
+    const novaTag = tagsDisponiveis.find(
+      (t) => String(t.id) === String(novoTagId)
+    );
+    if (!novaTag || !novaTag.possuiValePedagio) {
+      setUtilizouSaldoCarteiraTag(false);
+    }
   };
 
   const formatarRotuloViagem = (v: ViagemOption) => {
@@ -363,6 +639,7 @@ export function ModalNovoPedagio({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setErro('');
 
     if (!dataHora) {
       setErro('Informe a data e hora da passagem.');
@@ -405,19 +682,50 @@ export function ModalNovoPedagio({
       return;
     }
 
+    if (tagId && !caminhaoId) {
+      setErro('Selecione o caminhão antes de informar uma tag de cobrança.');
+      return;
+    }
+
+    if (utilizouSaldoCarteiraTag && !tagSelecionada) {
+      setErro('Selecione uma tag cadastrada para debitar o saldo da carteira.');
+      return;
+    }
+
+    if (utilizouSaldoCarteiraTag && !tagPermiteCarteira) {
+      setErro(
+        'A tag selecionada não possui vale-pedágio (carteira) e não pode usar saldo da carteira.'
+      );
+      return;
+    }
+
     const viagemVinculadaFinal =
       modoVinculoViagem === 'lista'
         ? viagemId || undefined
         : viagemLocalizadaPorHorario?.id || undefined;
 
-    // Se a viagem escolhida possui caminhão e o campo caminhão estava vazio, preenche automaticamente
     const viagemObjFinal = viagemVinculadaFinal
       ? todasViagens.find((v) => String(v.id) === String(viagemVinculadaFinal))
       : undefined;
     const caminhaoFinal =
       caminhaoId || viagemObjFinal?.caminhaoId || undefined;
 
-    salvarDespesaPedagio({
+    const isSemParar = tagSelecionada
+      ? tagSelecionada.operadora.toLowerCase().includes('sem parar')
+      : false;
+
+    const saldoAtual =
+      tagSelecionada && tagPermiteCarteira
+        ? Math.max(0, calcularSaldoTag(tagSelecionada.id))
+        : 0;
+    const cobrancaCarteiraFinal = usandoCarteiraEfetivo
+      ? Number(Math.min(valorNumerico, saldoAtual).toFixed(2))
+      : 0;
+    const excedenteFinal = usandoCarteiraEfetivo
+      ? Number(Math.max(0, valorNumerico - saldoAtual).toFixed(2))
+      : Number(valorNumerico.toFixed(2));
+
+    const salvo = salvarDespesaPedagio({
       id: passagemEdicao?.id,
       dataHora,
       caminhaoId: caminhaoFinal,
@@ -432,10 +740,31 @@ export function ModalNovoPedagio({
       latitude: latFinal,
       longitude: lngFinal,
       valor: Number(valorNumerico.toFixed(2)),
-      semParar,
-      responsavelPagamento,
+      semParar: isSemParar,
+      tagId: tagSelecionada?.id,
+      tagOperadora: tagSelecionada?.operadora,
+      tagCodigo: tagSelecionada?.codigo,
+      utilizouSaldoCarteiraTag: usandoCarteiraEfetivo,
+      valorDebitadoCarteiraTag: cobrancaCarteiraFinal,
+      valorExcedentePagamento: excedenteFinal,
+      responsavelPagamento:
+        !usandoCarteiraEfetivo || excedenteFinal > 0
+          ? responsavelPagamento
+          : undefined,
       arquivado: passagemEdicao?.arquivado ?? false,
     });
+
+    const todosAtuais = lerDespesasPedagios();
+    const jaTinhaGrupo =
+      Boolean(passagemEdicao?.agrupadoEmId) ||
+      Boolean(passagemEdicao?.idsAgrupados?.length) ||
+      Boolean(passagemEdicao?.grupoDuplicidadeId);
+
+    if (idsDuplicidadeSelecionados.length > 0 || jaTinhaGrupo) {
+      const raizId =
+        todosAtuais.find((r) => r.id === salvo.id)?.agrupadoEmId || salvo.id;
+      sincronizarVinculosGrupoPedagio(raizId, idsDuplicidadeSelecionados);
+    }
 
     onSalvo();
     onFechar();
@@ -457,7 +786,6 @@ export function ModalNovoPedagio({
         className="w-full max-w-6xl h-[92vh] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Cabeçalho */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-brand-50 dark:bg-brand-500/10 border border-brand-500/20 flex items-center justify-center text-brand-600 dark:text-brand-400">
@@ -470,7 +798,8 @@ export function ModalNovoPedagio({
                   : 'Nova Passagem de Pedágio'}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Lance cobranças via Sem Parar ou pagamento avulso em praças de pedágio
+                Lance cobranças por tag cadastrada (com débito na carteira de
+                vale-pedágio) ou pagamento avulso
               </p>
             </div>
           </div>
@@ -485,7 +814,6 @@ export function ModalNovoPedagio({
           </button>
         </div>
 
-        {/* Corpo em 2 colunas (Formulário + Mapa) */}
         <form
           onSubmit={handleSubmit}
           className="flex-1 flex flex-col overflow-hidden"
@@ -498,8 +826,112 @@ export function ModalNovoPedagio({
               </div>
             )}
 
+            {candidatosDuplicidade.length > 0 && (
+              <div className="mb-5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                    <Layers className="w-4 h-4 shrink-0" />
+                    <span>
+                      Possível duplicidade detectada (
+                      {candidatosDuplicidade.length} registro(s))
+                    </span>
+                  </div>
+
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-900 dark:text-amber-200">
+                    <span>Janela:</span>
+                    {([5, 15, 30] as const).map((min) => (
+                      <button
+                        key={min}
+                        type="button"
+                        onClick={() => setJanelaDuplicidade(min)}
+                        className={`px-2 py-0.5 rounded-md border cursor-pointer ${
+                          janelaDuplicidade === min
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-white/80 dark:bg-slate-900 border-amber-500/30 text-amber-800 dark:text-amber-200'
+                        }`}
+                      >
+                        ±{min} min
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  {candidatosDuplicidade.map(
+                    ({ despesa, diferencaMinutos, doGrupoAtual }) => {
+                      const marcado = idsDuplicidadeSelecionados.includes(
+                        despesa.id
+                      );
+                      const reg = despesa as RegistroComGrupo;
+                      const temVinculoGrupo = Boolean(
+                        doGrupoAtual ||
+                          reg.grupoDuplicidadeId ||
+                          (reg.idsAgrupados && reg.idsAgrupados.length > 0) ||
+                          reg.agrupadoEmId
+                      );
+
+                      return (
+                        <label
+                          key={despesa.id}
+                          className={`rounded-lg border px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2 cursor-pointer transition-colors ${
+                            marcado
+                              ? 'bg-amber-100/90 dark:bg-amber-500/20 border-amber-500/60'
+                              : 'bg-white/85 dark:bg-slate-950/60 border-amber-500/20'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={marcado}
+                              onChange={() =>
+                                toggleDuplicidadeComVinculo(despesa.id)
+                              }
+                              className="mt-0.5 rounded border-amber-600 text-amber-600 focus:ring-amber-500"
+                            />
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
+                                <span>
+                                  {despesa.nomePedagio} •{' '}
+                                  {formatarDataHoraBr(despesa.dataHora)}
+                                </span>
+                                {temVinculoGrupo && (
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-900 dark:text-amber-200">
+                                    Vinculado
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Tag:{' '}
+                                {despesa.tagOperadora
+                                  ? `${despesa.tagOperadora}${despesa.tagCodigo ? ` (${despesa.tagCodigo})` : ''}`
+                                  : despesa.semParar
+                                    ? 'Sem Parar'
+                                    : 'Avulso'}
+                                {' • '}
+                                Diferença:{' '}
+                                <strong>±{diferencaMinutos} min</strong>
+                              </div>
+                            </div>
+                          </div>
+
+                          <span className="font-mono font-bold text-amber-700 dark:text-amber-300">
+                            {formatarMoeda(despesa.valor)}
+                          </span>
+                        </label>
+                      );
+                    }
+                  )}
+                </div>
+
+                <div className="text-[11px] text-amber-900/90 dark:text-amber-200/90">
+                  {idsDuplicidadeSelecionados.length > 0
+                    ? `Ao salvar, este registro e ${idsDuplicidadeSelecionados.length} duplicidade(s) selecionada(s) ficarão consolidados em um único card.`
+                    : 'Marque ou desmarque registros para vincular ou desvincular do grupo ao salvar.'}
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 h-full">
-              {/* Coluna Esquerda: Campos */}
               <div className="lg:col-span-7 space-y-5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
@@ -532,7 +964,6 @@ export function ModalNovoPedagio({
                   </div>
                 </div>
 
-                {/* Seleção do Pedágio: Cadastrado ou Texto Livre */}
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -622,11 +1053,10 @@ export function ModalNovoPedagio({
                   )}
                 </div>
 
-                {/* Caminhão e Motorista (Opcionais) */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                      Caminhão (opcional)
+                      Caminhão (obrigatório para tag)
                     </label>
                     <select
                       value={caminhaoId}
@@ -661,7 +1091,6 @@ export function ModalNovoPedagio({
                   </div>
                 </div>
 
-                {/* Vínculo com Viagem (Pelo horário de saída/chegada ou Lista) */}
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -764,64 +1193,185 @@ export function ModalNovoPedagio({
                   )}
                 </div>
 
-                {/* Responsável pelo pagamento + Chave Sem Parar */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                      Responsável pelo Pagamento *
-                    </label>
-                    <select
-                      value={responsavelPagamento}
-                      onChange={(e) =>
-                        setResponsavelPagamento(
-                          e.target.value as ResponsavelPagamentoPedagio
-                        )
-                      }
-                      className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"
-                    >
-                      {RESPONSAVEIS_PAGAMENTO_PEDAGIO.map((resp) => (
-                        <option key={resp.valor} value={resp.valor}>
-                          {resp.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Chave Sem Parar */}
-                  <div className="flex items-center justify-between h-10 px-3.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950">
-                    <div className="flex items-center gap-2">
-                      <Radio
-                        className={`w-4 h-4 ${
-                          semParar ? 'text-brand-500' : 'text-slate-400'
-                        }`}
-                      />
-                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                        Cobrança via Sem Parar
-                      </span>
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                    <div>
+                      <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                        <Radio className="w-3.5 h-3.5 text-brand-500" />
+                        Tag de Cobrança
+                      </label>
+                      <select
+                        value={tagId}
+                        disabled={!caminhaoId}
+                        onChange={(e) => handleTrocarTag(e.target.value)}
+                        className="w-full h-10 px-3 rounded-lg text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 disabled:opacity-60 disabled:cursor-not-allowed disabled:bg-slate-100 dark:disabled:bg-slate-900/40"
+                      >
+                        {!caminhaoId ? (
+                          <option value="">
+                            Selecione um caminhão primeiro
+                          </option>
+                        ) : (
+                          <>
+                            <option value="">Cobrança avulsa / sem tag</option>
+                            {tagsDisponiveis.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.operadora} ({t.codigo})
+                                {t.possuiValePedagio
+                                  ? ' • Vale-pedágio'
+                                  : ' • Sem carteira'}
+                              </option>
+                            ))}
+                          </>
+                        )}
+                      </select>
                     </div>
 
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={semParar}
-                      onClick={() => setSemParar((prev) => !prev)}
-                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                        semParar
-                          ? 'bg-brand-500'
-                          : 'bg-slate-300 dark:bg-slate-700'
+                    <div
+                      className={`flex items-center justify-between h-10 px-3.5 rounded-lg border ${
+                        tagPermiteCarteira
+                          ? 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+                          : 'border-slate-200/70 dark:border-slate-800/70 bg-slate-100/70 dark:bg-slate-900/40 opacity-75'
                       }`}
                     >
-                      <span
-                        className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
-                          semParar ? 'translate-x-4.5' : 'translate-x-1'
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Wallet
+                          className={`w-4 h-4 shrink-0 ${
+                            usandoCarteiraEfetivo
+                              ? 'text-emerald-500'
+                              : 'text-slate-400'
+                          }`}
+                        />
+                        <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 truncate">
+                          Usar saldo da carteira
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={usandoCarteiraEfetivo}
+                        disabled={!tagPermiteCarteira}
+                        onClick={() =>
+                          setUtilizouSaldoCarteiraTag((prev) => !prev)
+                        }
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 ${
+                          usandoCarteiraEfetivo
+                            ? 'bg-emerald-600'
+                            : 'bg-slate-300 dark:bg-slate-700'
                         }`}
-                      />
-                    </button>
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                            usandoCarteiraEfetivo
+                              ? 'translate-x-4.5'
+                              : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
                   </div>
+
+                  {!caminhaoId && (
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
+                      Informe o <strong>Caminhão</strong> acima para liberar as
+                      tags vinculadas a ele.
+                    </div>
+                  )}
+
+                  {caminhaoId && tagsDisponiveis.length === 0 && (
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
+                      Este caminhão não possui tags ativas cadastradas em{' '}
+                      <strong>Cadastros &gt; Tags de Pedágio</strong>.
+                    </div>
+                  )}
+
+                  {tagSelecionada && !tagPermiteCarteira && (
+                    <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/70 px-3 py-2 text-xs text-slate-500 dark:text-slate-400">
+                      A tag <strong>{tagSelecionada.operadora}</strong> não
+                      possui vale-pedágio (carteira). O uso de saldo da
+                      carteira está bloqueado.
+                    </div>
+                  )}
+
+                  {tagSelecionada &&
+                    tagPermiteCarteira &&
+                    saldoTagSelecionada !== null && (
+                      <div
+                        className={`rounded-lg border px-3 py-2.5 text-xs space-y-1 ${
+                          usandoCarteiraEfetivo && valorExcedente > 0
+                            ? 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-300'
+                            : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            Saldo vale-pedágio (
+                            <strong>{tagSelecionada.operadora}</strong>):{' '}
+                            <strong className="font-mono">
+                              {formatarMoeda(saldoTagSelecionada)}
+                            </strong>
+                          </span>
+                          {usandoCarteiraEfetivo && (
+                            <span className="font-semibold">
+                              {valorExcedente > 0
+                                ? `Excedente: ${formatarMoeda(valorExcedente)}`
+                                : 'Coberto integralmente'}
+                            </span>
+                          )}
+                        </div>
+                        {usandoCarteiraEfetivo && valorValidoPreview && (
+                          <div className="text-[11px] opacity-90">
+                            Debitado da carteira:{' '}
+                            <strong className="font-mono">
+                              {formatarMoeda(valorCobertoCarteira)}
+                            </strong>
+                            {valorExcedente > 0 && (
+                              <>
+                                {' '}
+                                • Exige responsável pelo excedente:{' '}
+                                <strong className="font-mono">
+                                  {formatarMoeda(valorExcedente)}
+                                </strong>
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                  {precisaResponsavelPagamento ? (
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                        {usandoCarteiraEfetivo && valorExcedente > 0
+                          ? `Responsável pelo Pagamento do Excedente (${formatarMoeda(valorExcedente)}) *`
+                          : 'Responsável pelo Pagamento *'}
+                      </label>
+                      <select
+                        value={responsavelPagamento}
+                        onChange={(e) =>
+                          setResponsavelPagamento(
+                            e.target.value as ResponsavelPagamentoPedagio
+                          )
+                        }
+                        className="w-full h-10 px-3 rounded-lg text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20"
+                      >
+                        {RESPONSAVEIS_PAGAMENTO_PEDAGIO.map((resp) => (
+                          <option key={resp.valor} value={resp.valor}>
+                            {resp.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-800 dark:text-emerald-300">
+                      Pagamento coberto integralmente pelo saldo da carteira da
+                      tag — campo <strong>Responsável pelo Pagamento</strong>{' '}
+                      não se aplica.
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Coluna Direita: Mapa da Praça de Pedágio */}
               <div className="lg:col-span-5 flex flex-col">
                 <div className="flex-1 min-h-[260px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 overflow-hidden flex flex-col">
                   <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 bg-white/70 dark:bg-slate-900/70">
@@ -879,7 +1429,6 @@ export function ModalNovoPedagio({
             </div>
           </div>
 
-          {/* Rodapé Fixo */}
           <div className="flex items-center justify-end gap-3 px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 shrink-0">
             <button
               type="button"

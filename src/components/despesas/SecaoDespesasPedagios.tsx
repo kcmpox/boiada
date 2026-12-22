@@ -1,10 +1,11 @@
 import { useState, useEffect } from 'react';
-import { Milestone, Archive, AlertCircle, Truck } from 'lucide-react';
+import { Milestone, Archive, AlertCircle, Truck, Wallet } from 'lucide-react';
 import * as cadastrosStorage from '../../storage/cadastrosStorage';
 import { TodosPedagios } from './pedagios/TodosPedagios';
 import { PedagiosArquivados } from './pedagios/PedagiosArquivados';
 import { PedagiosSemViagem } from './pedagios/PedagiosSemViagem';
 import { PedagiosCaminhao } from './pedagios/PedagiosCaminhao';
+import { CarteiraTagsPedagio } from './pedagios/CarteiraTagsPedagio';
 
 interface CaminhaoItem {
   id: string | number;
@@ -19,6 +20,7 @@ type SecaoPedagiosAtiva =
   | { tipo: 'todos' }
   | { tipo: 'arquivadas' }
   | { tipo: 'sem-viagem' }
+  | { tipo: 'carteira-tags' }
   | { tipo: 'caminhao'; caminhaoId: string };
 
 function isCaminhao(item: unknown): item is CaminhaoItem {
@@ -101,7 +103,6 @@ export function SecaoDespesasPedagios() {
 
   return (
     <div className="flex flex-col lg:flex-row gap-6 items-start">
-      {/* Menu Lateral da Seção Pedágios */}
       <aside className="w-full lg:w-64 shrink-0 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 p-3 flex flex-col gap-5">
         <div>
           <span className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
@@ -133,6 +134,15 @@ export function SecaoDespesasPedagios() {
             >
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span className="truncate">Sem viagem</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSecao({ tipo: 'carteira-tags' })}
+              className={getItemClass(secao.tipo === 'carteira-tags')}
+            >
+              <Wallet className="w-4 h-4 shrink-0" />
+              <span className="truncate">Carteira das tags</span>
             </button>
           </nav>
         </div>
@@ -178,11 +188,11 @@ export function SecaoDespesasPedagios() {
         </div>
       </aside>
 
-      {/* Área de Conteúdo da Subseção */}
       <div className="flex-1 w-full min-w-0">
         {secao.tipo === 'todos' && <TodosPedagios />}
         {secao.tipo === 'arquivadas' && <PedagiosArquivados />}
         {secao.tipo === 'sem-viagem' && <PedagiosSemViagem />}
+        {secao.tipo === 'carteira-tags' && <CarteiraTagsPedagio />}
         {secao.tipo === 'caminhao' && (
           <PedagiosCaminhao
             caminhaoId={secao.caminhaoId}

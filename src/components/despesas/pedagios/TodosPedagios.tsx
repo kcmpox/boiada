@@ -6,6 +6,7 @@ import {
   lerDespesasPedagios,
   alternarArquivamentoDespesaPedagio,
   excluirDespesaPedagio,
+  obterStatusPagamentoPedagio,
 } from '../../../storage/despesasPedagiosStorage';
 import {
   listarCaminhoes,
@@ -38,7 +39,6 @@ export function TodosPedagios() {
   const [passagens, setPassagens] = useState<DespesaPedagio[]>([]);
   const [paginaAtual, setPaginaAtual] = useState(1);
 
-  // Estados dos filtros
   const [filtroDataInicio, setFiltroDataInicio] = useState<string>('');
   const [filtroDataFim, setFiltroDataFim] = useState<string>('');
   const [filtroResponsavel, setFiltroResponsavel] =
@@ -48,7 +48,7 @@ export function TodosPedagios() {
 
   const carregar = () => {
     const ativas = lerDespesasPedagios()
-      .filter((p) => !p.arquivado)
+      .filter((p) => !p.arquivado && !p.agrupadoEmId)
       .sort((a, b) => b.dataHora.localeCompare(a.dataHora));
     setPassagens(ativas);
   };
@@ -57,9 +57,11 @@ export function TodosPedagios() {
     carregar();
     window.addEventListener('storage', carregar);
     window.addEventListener('bt-recebimentos-updated', carregar);
+    window.addEventListener('bt-despesas-pedagios-updated', carregar);
     return () => {
       window.removeEventListener('storage', carregar);
       window.removeEventListener('bt-recebimentos-updated', carregar);
+      window.removeEventListener('bt-despesas-pedagios-updated', carregar);
     };
   }, []);
 
@@ -115,7 +117,7 @@ export function TodosPedagios() {
       }
 
       if (filtroStatus !== 'todos') {
-        const paga = despesaJaFoiPaga(p.id);
+        const paga = obterStatusPagamentoPedagio(p, despesaJaFoiPaga);
         if (filtroStatus === 'pago' && !paga) return false;
         if (filtroStatus === 'pendente' && paga) return false;
       }
@@ -168,7 +170,6 @@ export function TodosPedagios() {
 
   return (
     <div className="space-y-5">
-      {/* Barra superior */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 className="text-base font-bold text-slate-900 dark:text-white">
@@ -198,7 +199,6 @@ export function TodosPedagios() {
         </button>
       </div>
 
-      {/* Barra de Filtros */}
       {passagens.length > 0 && (
         <div className="bg-white dark:bg-slate-900/80 rounded-xl border border-slate-200/90 dark:border-slate-800 p-4 shadow-2xs space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -220,7 +220,6 @@ export function TodosPedagios() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {/* Período: Data Inicial */}
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
                 Data (De)
@@ -237,7 +236,6 @@ export function TodosPedagios() {
               />
             </div>
 
-            {/* Período: Data Final */}
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
                 Data (Até)
@@ -254,7 +252,6 @@ export function TodosPedagios() {
               />
             </div>
 
-            {/* Responsável pelo Pagamento */}
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
                 Responsável pelo Pagamento
@@ -280,7 +277,6 @@ export function TodosPedagios() {
               </select>
             </div>
 
-            {/* Status */}
             <div>
               <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
                 Status
@@ -302,7 +298,6 @@ export function TodosPedagios() {
         </div>
       )}
 
-      {/* Lista de cards ou estado vazio */}
       {passagens.length === 0 ? (
         <div className="flex flex-col items-center justify-center min-h-[38vh] border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-900/30 rounded-xl p-8 text-center">
           <div className="w-12 h-12 rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-400 mb-3">
@@ -345,10 +340,13 @@ export function TodosPedagios() {
                   ? mapaMotoristas.get(String(p.motoristaId))
                   : undefined
               }
+              mapaCaminhoes={mapaCaminhoes}
+              mapaMotoristas={mapaMotoristas}
               onEditar={abrirEdicao}
               onEditarJson={(item) => setPassagemJsonEmEdicao(item)}
               onArquivar={handleArquivar}
               onExcluir={handleExcluir}
+              onAtualizado={carregar}
             />
           ))}
 
