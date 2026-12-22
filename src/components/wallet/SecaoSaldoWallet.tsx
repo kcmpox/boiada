@@ -21,7 +21,7 @@ import {
   type SaldoConsolidadoWallet,
   listarSaldosCaminhaoPagadorWallet,
   definirSaldoCaminhaoPagadorWallet,
-  lerWallet,
+  lerDadosWallet,
 } from '../../storage/walletStorage';
 import {
   listarCaminhoes,
@@ -55,6 +55,25 @@ interface ItemExtratoWallet {
   saldoDepois?: number;
   fantasma: boolean;
   recebimentoOriginal?: RegistroRecebimento;
+}
+
+type CaminhaoComCamposOpcionais = {
+  id: string | number;
+  ativo?: boolean;
+  apelido?: string;
+  nome?: string;
+  modelo?: string;
+  placa?: string;
+};
+
+function formatarNomeCaminhao(c: unknown): string {
+  const cam = (c ?? {}) as CaminhaoComCamposOpcionais;
+  const base =
+    cam.apelido ||
+    cam.nome ||
+    cam.modelo ||
+    `Caminhão #${String(cam.id ?? '')}`;
+  return cam.placa ? `${base} (${cam.placa})` : base;
 }
 
 function formatarMoeda(valor: number): string {
@@ -120,10 +139,10 @@ export function SecaoSaldoWallet() {
 
   const caminhoesFiltro = useMemo(() => {
     return listarCaminhoes()
-      .filter((c) => c.ativo !== false)
+      .filter((c) => (c as CaminhaoComCamposOpcionais).ativo !== false)
       .map((c) => ({
         id: String(c.id),
-        nome: `${c.apelido || c.nome || c.modelo || `Caminhão #${c.id}`}${c.placa ? ` (${c.placa})` : ''}`,
+        nome: formatarNomeCaminhao(c),
       }));
   }, [registros, tick]);
 
@@ -136,7 +155,7 @@ export function SecaoSaldoWallet() {
 
   const extratoItens = useMemo<ItemExtratoWallet[]>(() => {
     void tick;
-    const wallet = lerWallet();
+    const wallet = lerDadosWallet();
     const recebimentosAtivos = listarRecebimentos();
     const recebimentosExcluidos = listarRecebimentosExcluidos();
     const caminhoesCad = listarCaminhoes();
@@ -145,10 +164,7 @@ export function SecaoSaldoWallet() {
 
     const mapaCaminhoes = new Map<string, string>();
     for (const c of caminhoesCad) {
-      mapaCaminhoes.set(
-        String(c.id),
-        `${c.apelido || c.nome || c.modelo || `Caminhão #${c.id}`}${c.placa ? ` (${c.placa})` : ''}`
-      );
+      mapaCaminhoes.set(String(c.id), formatarNomeCaminhao(c));
     }
     for (const r of registros) {
       if (!mapaCaminhoes.has(String(r.caminhaoId))) {

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Check, AlertTriangle } from 'lucide-react';
 import {
   type TipoPagadorWallet,
   adicionarDescontoWallet,
 } from '../../../../storage/walletStorage';
+import { listarCaminhoes } from '../../../../storage/cadastrosStorage';
 import type { OpcaoPagadorForm } from './FormDescontoAbastecimento';
 
 interface FormDescontoAnimaisPerdidosProps {
@@ -17,6 +18,12 @@ export function FormDescontoAnimaisPerdidos({
   onSalvo,
   onVoltarTipo,
 }: FormDescontoAnimaisPerdidosProps) {
+  const caminhoes = useMemo(
+    () => listarCaminhoes().filter((c) => c.ativo !== false),
+    []
+  );
+
+  const [caminhaoId, setCaminhaoId] = useState('');
   const [pagadorChave, setPagadorChave] = useState('');
   const [data, setData] = useState(() => new Date().toISOString().slice(0, 10));
   const [quantidade, setQuantidade] = useState('1');
@@ -32,6 +39,10 @@ export function FormDescontoAnimaisPerdidos({
     e.preventDefault();
     const pagador = pagadores.find((p) => p.chave === pagadorChave);
 
+    if (!caminhaoId) {
+      setErro('Selecione o caminhão.');
+      return;
+    }
     if (!pagador) {
       setErro('Selecione quem vai pagar.');
       return;
@@ -50,6 +61,7 @@ export function FormDescontoAnimaisPerdidos({
 
     adicionarDescontoWallet({
       tipo: 'animais_perdidos',
+      caminhaoId,
       pagadorTipo: pagador.tipo as TipoPagadorWallet,
       pagadorId: pagador.id,
       data,
@@ -85,6 +97,25 @@ export function FormDescontoAnimaisPerdidos({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Caminhão *
+          </label>
+          <select
+            value={caminhaoId}
+            onChange={(e) => setCaminhaoId(e.target.value)}
+            required
+            className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+          >
+            <option value="">Selecione um caminhão...</option>
+            {caminhoes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nome} {c.placa ? `(${c.placa})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
             Pagador *
           </label>
           <select
@@ -101,7 +132,9 @@ export function FormDescontoAnimaisPerdidos({
             ))}
           </select>
         </div>
+      </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
             Data *
@@ -114,9 +147,7 @@ export function FormDescontoAnimaisPerdidos({
             className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
           />
         </div>
-      </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
             Quantidade de Animais *

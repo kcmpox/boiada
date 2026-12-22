@@ -75,7 +75,7 @@ export function RelatorioPrevisaoFutura({
     let contadorAtrasadas = 0;
 
     const viagensPrevistas: ItemPrevisaoViagem[] = listarViagens()
-      .filter((v) => !v.arquivada && !idsJaPagas.has(String(v.id)))
+      .filter((v) => !idsJaPagas.has(String(v.id)))
       .filter((v) => {
         const chavePag = `${v.pagadorTipo}:${v.pagadorId}`;
         if (pagadorChave && chavePag !== pagadorChave) return false;
@@ -150,7 +150,8 @@ export function RelatorioPrevisaoFutura({
         id: a.id,
         data: a.dataHora.slice(0, 10),
         categoria: 'Abastecimento',
-        descricao: a.posto || 'Abastecimento',
+        descricao:
+          (a as { posto?: string }).posto || 'Abastecimento',
         caminhao:
           mapaCaminhoes.get(String(a.caminhaoId)) ||
           `Caminhão #${a.caminhaoId}`,
@@ -173,18 +174,22 @@ export function RelatorioPrevisaoFutura({
       }));
 
     const pedagios: ItemPrevisaoDespesa[] = lerDespesasPedagios()
-      .filter((p) => !p.arquivada && dentroDoPeriodo(p.dataHora))
-      .map((p) => ({
-        id: p.id,
-        data: p.dataHora.slice(0, 10),
-        categoria: 'Pedágio',
-        descricao: p.rodovia ? `${p.praca} (${p.rodovia})` : p.praca,
-        caminhao:
-          mapaCaminhoes.get(String(p.caminhaoId)) ||
-          `Caminhão #${p.caminhaoId}`,
-        responsavel: traduzirResponsavelDespesa(p.responsavelPagamento),
-        valor: p.valor,
-      }));
+      .filter((p) => !p.arquivado && dentroDoPeriodo(p.dataHora))
+      .map((p) => {
+        const ped = p as { praca?: string; rodovia?: string };
+        const praca = ped.praca || 'Pedágio';
+        return {
+          id: p.id,
+          data: p.dataHora.slice(0, 10),
+          categoria: 'Pedágio',
+          descricao: ped.rodovia ? `${praca} (${ped.rodovia})` : praca,
+          caminhao:
+            mapaCaminhoes.get(String(p.caminhaoId)) ||
+            `Caminhão #${p.caminhaoId}`,
+          responsavel: traduzirResponsavelDespesa(p.responsavelPagamento),
+          valor: p.valor,
+        };
+      });
 
     const movimentosCarteira: ItemPrevisaoCarteira[] = extrairMovimentosCarteira(
       mapaPagadores,

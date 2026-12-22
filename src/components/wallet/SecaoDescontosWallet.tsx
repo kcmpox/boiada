@@ -427,12 +427,12 @@ export function SecaoDescontosWallet() {
               onEditar={
                 !d.pagoEmRecebimentoId
                   ? () => setDescontoEdicao(d)
-                  : undefined
+                  : () => {}
               }
               onEditarJson={
                 !d.pagoEmRecebimentoId
                   ? () => setDescontoJsonEdicao(d)
-                  : undefined
+                  : () => {}
               }
               onArquivar={
                 !d.arquivado && !d.pagoEmRecebimentoId
@@ -440,7 +440,7 @@ export function SecaoDescontosWallet() {
                       alternarArquivamentoDescontoWallet(d.id, true);
                       carregar();
                     }
-                  : undefined
+                  : () => {}
               }
               onRestaurar={
                 d.arquivado && !d.pagoEmRecebimentoId
@@ -448,7 +448,7 @@ export function SecaoDescontosWallet() {
                       alternarArquivamentoDescontoWallet(d.id, false);
                       carregar();
                     }
-                  : undefined
+                  : () => {}
               }
               onExcluir={
                 !d.pagoEmRecebimentoId
@@ -456,7 +456,7 @@ export function SecaoDescontosWallet() {
                       excluirDescontoWallet(d.id);
                       carregar();
                     }
-                  : undefined
+                  : () => {}
               }
             />
           ))}

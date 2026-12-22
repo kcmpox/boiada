@@ -194,7 +194,7 @@ export function AbastecimentosArquivados() {
   };
 
   const handleExcluir = (itens: Abastecimento[]) => {
-    excluirAbastecimentosPorIds(itens.map((item) => item.id));
+    excluirAbastecimentosPorIds(itens.map((item) => String(item.id)));
     carregar();
   };
 
@@ -225,6 +225,7 @@ export function AbastecimentosArquivados() {
         <div className="space-y-3.5">
           {gruposPaginados.map((grupo) => {
             const ab = grupo.abastecimento;
+            const itensAbastecimento = grupo.itens as unknown as Abastecimento[];
             return (
               <CardAbastecimento
                 key={grupo.chave}
@@ -244,7 +245,7 @@ export function AbastecimentosArquivados() {
                 onEditar={(item) => setAbastecimentoEmEdicao(item)}
                 onEditarJson={(item) => setAbastecimentoJsonEmEdicao(item)}
                 onRestaurar={handleRestaurar}
-                onExcluir={() => handleExcluir(grupo.itens)}
+                onExcluir={() => handleExcluir(itensAbastecimento)}
               />
             );
           })}

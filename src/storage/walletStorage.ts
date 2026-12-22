@@ -76,6 +76,25 @@ export interface SaldoConsolidadoWallet {
 
 const CHAVE_WALLET = 'bt_wallet';
 
+type CaminhaoComCamposOpcionais = {
+  id: string | number;
+  apelido?: string;
+  nome?: string;
+  modelo?: string;
+  placa?: string;
+};
+
+function obterRotuloCaminhao(c: unknown): string {
+  const cam = (c ?? {}) as CaminhaoComCamposOpcionais;
+  return (
+    cam.apelido ||
+    cam.nome ||
+    cam.modelo ||
+    cam.placa ||
+    `Caminhão #${String(cam.id ?? '')}`
+  );
+}
+
 function arredondar2(valor: number): number {
   return Number.isFinite(valor) ? Number(valor.toFixed(2)) : 0;
 }
@@ -390,10 +409,7 @@ export function listarSaldosCaminhaoPagadorWallet(): SaldoConsolidadoWallet[] {
   const intermediarios = listarIntermediarios();
 
   const mapaCaminhoes = new Map(
-    caminhoes.map((c) => [
-      String(c.id),
-      c.apelido || c.nome || c.modelo || `Caminhão #${c.id}`,
-    ])
+    caminhoes.map((c) => [String(c.id), obterRotuloCaminhao(c)])
   );
   const mapaPagadores = new Map<
     string,

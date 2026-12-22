@@ -18,8 +18,10 @@ import {
   excluirRegistroHistorico,
   restaurarTabelaDoHistorico,
   type TipoEntidadeTabela,
-  type RegistroHistoricoTabela,
 } from '../../../storage/tabelasPrecoStorage';
+
+type RegistroHistoricoTabela = ReturnType<typeof listarHistoricoTabelas>[number];
+type FaixaHistoricoTabela = RegistroHistoricoTabela['tabela']['faixas'][number];
 
 interface ModalHistoricoTabelasProps {
   entidadeTipo: TipoEntidadeTabela;
@@ -33,6 +35,12 @@ function formatarMoeda(valor: number): string {
     style: 'currency',
     currency: 'BRL',
   });
+}
+
+function formatarDataSegura(iso?: string): string {
+  if (!iso) return '—';
+  const data = new Date(iso);
+  return Number.isNaN(data.getTime()) ? iso : data.toLocaleDateString('pt-BR');
 }
 
 export function ModalHistoricoTabelas({
@@ -62,7 +70,7 @@ export function ModalHistoricoTabelas({
   };
 
   const handleRestaurar = (registro: RegistroHistoricoTabela) => {
-    restaurarTabelaDoHistorico(registro);
+    restaurarTabelaDoHistorico(registro.id);
     const novaLista = listarHistoricoTabelas(entidadeTipo, entidadeId);
     setHistorico(novaLista);
     setSelecionadoId(novaLista[0]?.id || null);
@@ -79,7 +87,6 @@ export function ModalHistoricoTabelas({
         className="w-[95vw] h-[90vh] max-w-7xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Cabeçalho */}
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0 bg-slate-50/70 dark:bg-slate-950/40">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-brand-500/15 border border-brand-500/20 text-brand-600 dark:text-brand-400 flex items-center justify-center shrink-0">
@@ -115,7 +122,6 @@ export function ModalHistoricoTabelas({
           </div>
         </div>
 
-        {/* Corpo */}
         {historico.length === 0 ? (
           <div className="flex-1 flex items-center justify-center p-8">
             <div className="bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-12 flex flex-col items-center justify-center text-center max-w-md">
@@ -135,7 +141,6 @@ export function ModalHistoricoTabelas({
           </div>
         ) : (
           <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-12">
-            {/* Coluna Esquerda: Lista de Versões */}
             <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 overflow-y-auto p-4 space-y-2.5 bg-slate-50/40 dark:bg-slate-950/30">
               <div className="px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                 Versões Arquivadas ({historico.length})
@@ -159,13 +164,8 @@ export function ModalHistoricoTabelas({
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
                         <Calendar className="w-3.5 h-3.5 text-brand-500 shrink-0" />
-                        {new Date(item.dataInicioVigencia).toLocaleDateString(
-                          'pt-BR'
-                        )}{' '}
-                        →{' '}
-                        {new Date(item.dataArquivamento).toLocaleDateString(
-                          'pt-BR'
-                        )}
+                        {formatarDataSegura(item.dataInicioVigencia)} →{' '}
+                        {formatarDataSegura(item.dataArquivamento)}
                       </span>
                       <span className="text-[10px] font-mono text-slate-400">
                         #{item.id.slice(0, 6)}
@@ -195,10 +195,8 @@ export function ModalHistoricoTabelas({
               })}
             </aside>
 
-            {/* Coluna Direita: Detalhes da Versão Selecionada */}
             {registroAtual && (
               <div className="lg:col-span-8 overflow-y-auto p-6 space-y-6">
-                {/* Barra de Ações da Versão */}
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-200 dark:border-slate-800">
                   <div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -233,7 +231,6 @@ export function ModalHistoricoTabelas({
                   </div>
                 </div>
 
-                {/* Resumo das Regras desta Versão */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800">
                     <div className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -276,7 +273,6 @@ export function ModalHistoricoTabelas({
                   </div>
                 </div>
 
-                {/* Tabela de Faixas daquela época */}
                 <div className="space-y-2.5">
                   <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
                     <Route className="w-4 h-4 text-brand-500" />
@@ -297,30 +293,31 @@ export function ModalHistoricoTabelas({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-sm">
-                          {registroAtual.tabela.faixas.map((faixa) => (
-                            <tr key={faixa.id}>
-                              <td className="py-2.5 px-4 font-medium text-slate-800 dark:text-slate-200">
-                                De{' '}
-                                <span className="font-mono font-bold">
-                                  {faixa.kmInicial} km
-                                </span>{' '}
-                                até{' '}
-                                <span className="font-mono font-bold">
-                                  {faixa.kmFinal} km
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-4 font-mono font-semibold text-emerald-600 dark:text-emerald-400">
-                                {formatarMoeda(faixa.valorFixo)}
-                              </td>
-                            </tr>
-                          ))}
+                          {registroAtual.tabela.faixas.map(
+                            (faixa: FaixaHistoricoTabela) => (
+                              <tr key={faixa.id}>
+                                <td className="py-2.5 px-4 font-medium text-slate-800 dark:text-slate-200">
+                                  De{' '}
+                                  <span className="font-mono font-bold">
+                                    {faixa.kmInicial} km
+                                  </span>{' '}
+                                  até{' '}
+                                  <span className="font-mono font-bold">
+                                    {faixa.kmFinal} km
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-4 font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                                  {formatarMoeda(faixa.valorFixo)}
+                                </td>
+                              </tr>
+                            )
+                          )}
                         </tbody>
                       </table>
                     </div>
                   )}
                 </div>
 
-                {/* Observações da Versão */}
                 {registroAtual.tabela.observacoes && (
                   <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-1.5">
                     <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-300">

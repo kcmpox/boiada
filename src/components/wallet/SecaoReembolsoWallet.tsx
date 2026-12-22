@@ -426,12 +426,12 @@ export function SecaoReembolsoWallet() {
               onEditar={
                 !r.pagoEmRecebimentoId
                   ? () => setReembolsoEdicao(r)
-                  : undefined
+                  : () => {}
               }
               onEditarJson={
                 !r.pagoEmRecebimentoId
                   ? () => setReembolsoJsonEdicao(r)
-                  : undefined
+                  : () => {}
               }
               onArquivar={
                 !r.arquivado && !r.pagoEmRecebimentoId
@@ -439,7 +439,7 @@ export function SecaoReembolsoWallet() {
                       alternarArquivamentoReembolsoWallet(r.id, true);
                       carregar();
                     }
-                  : undefined
+                  : () => {}
               }
               onRestaurar={
                 r.arquivado && !r.pagoEmRecebimentoId
@@ -447,7 +447,7 @@ export function SecaoReembolsoWallet() {
                       alternarArquivamentoReembolsoWallet(r.id, false);
                       carregar();
                     }
-                  : undefined
+                  : () => {}
               }
               onExcluir={
                 !r.pagoEmRecebimentoId
@@ -455,7 +455,7 @@ export function SecaoReembolsoWallet() {
                       excluirReembolsoWallet(r.id);
                       carregar();
                     }
-                  : undefined
+                  : () => {}
               }
             />
           ))}

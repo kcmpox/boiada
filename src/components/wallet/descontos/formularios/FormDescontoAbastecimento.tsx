@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import { Check, Fuel } from 'lucide-react';
 import {
   type TipoPagadorWallet,
   adicionarDescontoWallet,
 } from '../../../../storage/walletStorage';
+import { listarCaminhoes } from '../../../../storage/cadastrosStorage';
 
 export interface OpcaoPagadorForm {
   chave: string;
@@ -23,6 +24,12 @@ export function FormDescontoAbastecimento({
   onSalvo,
   onVoltarTipo,
 }: FormDescontoAbastecimentoProps) {
+  const caminhoes = useMemo(
+    () => listarCaminhoes().filter((c) => c.ativo !== false),
+    []
+  );
+
+  const [caminhaoId, setCaminhaoId] = useState('');
   const [pagadorChave, setPagadorChave] = useState('');
   const [data, setData] = useState(() => new Date().toISOString().slice(0, 10));
   const [descricao, setDescricao] = useState('');
@@ -34,6 +41,10 @@ export function FormDescontoAbastecimento({
     const pagador = pagadores.find((p) => p.chave === pagadorChave);
     const num = Number(valor.trim().replace(',', '.'));
 
+    if (!caminhaoId) {
+      setErro('Selecione o caminhão.');
+      return;
+    }
     if (!pagador) {
       setErro('Selecione quem vai pagar.');
       return;
@@ -45,6 +56,7 @@ export function FormDescontoAbastecimento({
 
     adicionarDescontoWallet({
       tipo: 'abastecimento',
+      caminhaoId,
       pagadorTipo: pagador.tipo,
       pagadorId: pagador.id,
       data,
@@ -80,6 +92,25 @@ export function FormDescontoAbastecimento({
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Caminhão *
+          </label>
+          <select
+            value={caminhaoId}
+            onChange={(e) => setCaminhaoId(e.target.value)}
+            required
+            className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+          >
+            <option value="">Selecione um caminhão...</option>
+            {caminhoes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.nome} {c.placa ? `(${c.placa})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
             Pagador *
           </label>
           <select
@@ -96,7 +127,9 @@ export function FormDescontoAbastecimento({
             ))}
           </select>
         </div>
+      </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
             Data *
@@ -107,6 +140,22 @@ export function FormDescontoAbastecimento({
             onChange={(e) => setData(e.target.value)}
             required
             className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            Valor do Desconto (R$) *
+          </label>
+          <input
+            type="number"
+            step="0.01"
+            min="0.01"
+            value={valor}
+            onChange={(e) => setValor(e.target.value)}
+            required
+            placeholder="0,00"
+            className="w-full h-10 px-3 rounded-lg text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
           />
         </div>
       </div>
@@ -122,22 +171,6 @@ export function FormDescontoAbastecimento({
           required
           placeholder="Ex.: Desconto diesel S10 - Nota / Minuta"
           className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
-        />
-      </div>
-
-      <div>
-        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-          Valor do Desconto (R$) *
-        </label>
-        <input
-          type="number"
-          step="0.01"
-          min="0.01"
-          value={valor}
-          onChange={(e) => setValor(e.target.value)}
-          required
-          placeholder="0,00"
-          className="w-full h-10 px-3 rounded-lg text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
         />
       </div>
 

@@ -41,6 +41,10 @@ export function FormReembolsoPadrao({
     const pagador = pagadores.find((p) => p.chave === pagadorChave);
     const num = Number(valor.trim().replace(',', '.'));
 
+    if (!caminhaoId) {
+      setErro('Selecione o caminhão.');
+      return;
+    }
     if (!pagador) {
       setErro('Selecione quem vai pagar.');
       return;
@@ -54,7 +58,7 @@ export function FormReembolsoPadrao({
       tipo,
       pagadorTipo: pagador.tipo,
       pagadorId: pagador.id,
-      caminhaoId: caminhaoId || undefined,
+      caminhaoId,
       data,
       descricao: descricao.trim(),
       valor: Number(num.toFixed(2)),
@@ -107,11 +111,12 @@ export function FormReembolsoPadrao({
 
         <div>
           <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-            Caminhão
+            Caminhão *
           </label>
           <select
             value={caminhaoId}
             onChange={(e) => setCaminhaoId(e.target.value)}
+            required
             className="w-full h-10 px-3 rounded-lg text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
           >
             <option value="">Selecione um caminhão..</option>

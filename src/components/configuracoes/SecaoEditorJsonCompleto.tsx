@@ -269,7 +269,7 @@ export function SecaoEditorJsonCompleto() {
   }, [textoJson]);
 
   const chavesDisponiveis = useMemo(() => {
-    const completo = gerarPayloadBackup() as Record<string, unknown>;
+    const completo = gerarPayloadBackup() as unknown as Record<string, unknown>;
     const fonte =
       completo.dados && typeof completo.dados === 'object'
         ? (completo.dados as Record<string, unknown>)
@@ -317,7 +317,7 @@ export function SecaoEditorJsonCompleto() {
 
   const handleFiltrarPorChave = (chaveSelecionada: string) => {
     setFiltroChave(chaveSelecionada);
-    const completo = gerarPayloadBackup() as Record<string, unknown>;
+    const completo = gerarPayloadBackup() as unknown as Record<string, unknown>;
     if (!chaveSelecionada) {
       setTextoJson(JSON.stringify(completo, null, 2));
       setExpandidos(new Set(['root', 'root.dados']));
@@ -358,7 +358,10 @@ export function SecaoEditorJsonCompleto() {
       const editado = JSON.parse(textoJson);
 
       if (filtroChave) {
-        const completo = gerarPayloadBackup() as Record<string, unknown>;
+        const completo = gerarPayloadBackup() as unknown as Record<
+          string,
+          unknown
+        >;
         if (completo.dados && typeof completo.dados === 'object') {
           (completo.dados as Record<string, unknown>)[filtroChave] =
             editado[filtroChave];
