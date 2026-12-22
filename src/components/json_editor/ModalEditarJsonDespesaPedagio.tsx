@@ -100,8 +100,10 @@ export function ModalEditarJsonDespesaPedagio({
         setErro('O campo "valor" precisa ser um número válido.');
         return;
       }
-
-      salvarDespesaPedagioJson(passagem.id, parsed as DespesaPedagio);
+	  salvarDespesaPedagioJson({
+        ...(parsed as Partial<DespesaPedagio>),
+	    id: passagem.id,
+	  });
       onSalvo();
       onFechar();
     } catch (e) {
